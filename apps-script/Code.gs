@@ -1,0 +1,901 @@
+var APP_NAME = "Edu-Track";
+
+var SHEETS = {
+  Users: [
+    "id",
+    "name",
+    "email",
+    "phone",
+    "password",
+    "role",
+    "status",
+    "studentCode",
+    "className",
+    "linkedStudentIds",
+    "subjects",
+    "createdAt",
+    "updatedAt",
+  ],
+  Teachers: ["id", "name", "email", "phone", "status", "subjects", "createdAt", "updatedAt"],
+  Students: ["id", "name", "email", "phone", "status", "studentCode", "className", "createdAt", "updatedAt"],
+  Parents: ["id", "name", "email", "phone", "status", "linkedStudentIds", "createdAt", "updatedAt"],
+  Lessons: ["id", "title", "course", "teacherId", "date", "time", "zoomLink", "status", "notes", "createdAt", "updatedAt"],
+  Assessments: [
+    "id",
+    "title",
+    "course",
+    "teacherId",
+    "dueDate",
+    "instructions",
+    "assessmentMode",
+    "pdfUrl",
+    "onlineQuestions",
+    "totalPoints",
+    "createdAt",
+    "updatedAt",
+  ],
+  Submissions: [
+    "id",
+    "assignmentId",
+    "studentId",
+    "answer",
+    "answerMap",
+    "attachmentUrl",
+    "attachmentName",
+    "submittedAt",
+    "status",
+    "score",
+    "feedback",
+    "updatedAt",
+  ],
+  Performance: [
+    "id",
+    "studentId",
+    "teacherId",
+    "subject",
+    "term",
+    "score",
+    "comment",
+    "recordedAt",
+    "updatedAt",
+  ],
+  Otps: ["id", "target", "channel", "code", "name", "status", "expiresAt", "createdAt", "verifiedAt"],
+  AuditLog: ["id", "action", "message", "payload", "createdAt"],
+};
+
+function onOpen() {
+  ensureSchema_();
+  SpreadsheetApp.getUi()
+    .createMenu("Edu-Track")
+    .addItem("Initialize Sheets", "initializeEduTrack")
+    .addToUi();
+}
+
+function onInstall() {
+  initializeEduTrack();
+}
+
+function initializeEduTrack() {
+  var spreadsheet = getSpreadsheet_();
+  ensureSchema_();
+  removeDefaultSheetIfNeeded_(spreadsheet);
+  return spreadsheet.getUrl();
+}
+
+function doGet() {
+  var spreadsheet = getSpreadsheet_();
+  ensureSchema_();
+  return jsonResponse({
+    ok: true,
+    app: APP_NAME,
+    spreadsheetUrl: spreadsheet.getUrl(),
+    message: "Edu-Track Apps Script is running.",
+  });
+}
+
+function doPost(e) {
+  try {
+    var body = parseBody_(e);
+    var action = body.action;
+    var payload = body.payload || {};
+
+    if (!action) {
+      return jsonResponse({ ok: false, error: "Missing action." });
+    }
+
+    ensureSchema_();
+
+    switch (action) {
+      case "sendOtp":
+        return jsonResponse(sendOtp_(payload));
+      case "verifyOtp":
+        return jsonResponse(verifyOtp_(payload));
+      case "authenticateUser":
+        return jsonResponse(authenticateUser_(payload));
+      case "registerUser":
+        return jsonResponse(registerUser_(payload));
+      case "createLesson":
+        return jsonResponse(saveLesson_(payload));
+      case "createAssignment":
+        return jsonResponse(saveAssessment_(payload));
+      case "createSubmission":
+        return jsonResponse(saveSubmission_(payload));
+      case "markSubmission":
+        return jsonResponse(markSubmission_(payload));
+      case "emailMarkedSubmission":
+        return jsonResponse(emailMarkedSubmission_(payload));
+      case "savePerformance":
+        return jsonResponse(savePerformance_(payload));
+      case "syncSnapshot":
+        return jsonResponse(syncSnapshot_(payload));
+      default:
+        return jsonResponse({ ok: false, error: "Unsupported action: " + action });
+    }
+  } catch (error) {
+    logAudit_("error", error.message, { stack: error.stack });
+    return jsonResponse({ ok: false, error: error.message });
+  }
+}
+
+function sendOtp_(payload) {
+  var target = safeString_(payload.target);
+  var channel = safeString_(payload.channel || "email");
+
+  if (!target) {
+    throw new Error("Target email or phone is required.");
+  }
+
+  var code = createOtp_();
+  var createdAt = new Date();
+  var expiresAt = new Date(createdAt.getTime() + 10 * 60 * 1000);
+  var otpRecord = {
+    id: createId_("otp"),
+    target: target,
+    channel: channel,
+    code: code,
+    name: safeString_(payload.name),
+    status: "sent",
+    expiresAt: expiresAt.toISOString(),
+    createdAt: createdAt.toISOString(),
+    verifiedAt: "",
+  };
+
+  upsertRecord_("Otps", otpRecord);
+
+  if (channel === "email") {
+    MailApp.sendEmail({
+      to: target,
+      subject: APP_NAME + " OTP Verification Code",
+      htmlBody:
+        "<p>Your Edu-Track OTP code is <strong>" +
+        code +
+        "</strong>.</p><p>This code expires in 10 minutes.</p>",
+    });
+    logAudit_("sendOtp", "Email OTP sent.", otpRecord);
+    return { ok: true, message: "OTP sent to email.", otpId: otpRecord.id };
+  }
+
+  logAudit_("sendOtp", "Phone OTP generated. Connect an SMS provider for production use.", otpRecord);
+  return {
+    ok: true,
+    message: "OTP generated for phone verification. Connect an SMS provider to send it automatically.",
+    demo: true,
+    otpId: otpRecord.id,
+    otp: code,
+  };
+}
+
+function verifyOtp_(payload) {
+  var otpId = safeString_(payload.otpId);
+  var target = safeString_(payload.target);
+  var channel = safeString_(payload.channel || "email");
+  var code = normalizeOtpCode_(payload.code);
+  var sheet = getSheet_("Otps");
+  var records = getSheetObjects_(sheet);
+  var now = new Date();
+  var match = null;
+
+  if (otpId) {
+    match = records.find(function(row) {
+      return row.id === otpId;
+    }) || null;
+  }
+
+  if (!match) {
+    for (var i = records.length - 1; i >= 0; i -= 1) {
+      var row = records[i];
+      if (row.target === target && row.channel === channel && row.status === "sent") {
+        match = row;
+        break;
+      }
+    }
+  }
+
+  if ((!match || match.status !== "sent") && code) {
+    for (var j = records.length - 1; j >= 0; j -= 1) {
+      var fallbackRow = records[j];
+      if (
+        fallbackRow.target === target &&
+        fallbackRow.channel === channel &&
+        fallbackRow.status === "sent" &&
+        normalizeOtpCode_(fallbackRow.code) === code
+      ) {
+        match = fallbackRow;
+        break;
+      }
+    }
+  }
+
+  if (!match) {
+    return { ok: false, error: "OTP not found." };
+  }
+
+  if (match.status !== "sent") {
+    return { ok: false, error: "OTP already used or inactive." };
+  }
+
+  if (new Date(match.expiresAt) < now) {
+    updateRecord_("Otps", match.id, {
+      status: "expired",
+      verifiedAt: "",
+    });
+    return { ok: false, error: "OTP expired." };
+  }
+
+  if (normalizeOtpCode_(match.code) !== code) {
+    return { ok: false, error: "Invalid OTP." };
+  }
+
+  updateRecord_("Otps", match.id, {
+    status: "verified",
+    verifiedAt: now.toISOString(),
+  });
+  logAudit_("verifyOtp", "OTP verified successfully.", { target: target, channel: channel });
+  return { ok: true, message: "OTP verified." };
+}
+
+function authenticateUser_(payload) {
+  var identifier = safeString_(payload.identifier || payload.email || payload.phone).toLowerCase();
+  var password = safeString_(payload.password);
+  var role = safeString_(payload.role);
+  var users = getSheetObjects_(getSheet_("Users"));
+
+  var match = users.find(function(user) {
+    var matchesIdentifier =
+      safeString_(user.email).toLowerCase() === identifier ||
+      safeString_(user.phone).toLowerCase() === identifier;
+    var matchesPassword = safeString_(user.password) === password;
+    var matchesRole = !role || safeString_(user.role) === role;
+    return matchesIdentifier && matchesPassword && matchesRole;
+  });
+
+  if (!match) {
+    return { ok: false, error: "Invalid credentials." };
+  }
+
+  return {
+    ok: true,
+    user: {
+      id: match.id,
+      name: match.name,
+      email: match.email,
+      phone: match.phone,
+      role: match.role,
+      status: match.status,
+      studentCode: match.studentCode,
+      className: match.className,
+      linkedStudentIds: parseJsonArray_(match.linkedStudentIds),
+      subjects: parseJsonArray_(match.subjects),
+    },
+  };
+}
+
+function registerUser_(payload) {
+  validateRequired_(payload, ["id", "name", "role"]);
+  var now = new Date().toISOString();
+  var userRecord = {
+    id: safeString_(payload.id),
+    name: safeString_(payload.name),
+    email: safeString_(payload.email).toLowerCase(),
+    phone: safeString_(payload.phone),
+    password: safeString_(payload.password),
+    role: safeString_(payload.role),
+    status: safeString_(payload.status || "active"),
+    studentCode: safeString_(payload.studentCode),
+    className: safeString_(payload.className),
+    linkedStudentIds: stringifyArray_(payload.linkedStudentIds),
+    subjects: stringifyArray_(payload.subjects),
+    createdAt: safeString_(payload.createdAt || now),
+    updatedAt: now,
+  };
+
+  upsertRecord_("Users", userRecord);
+  syncRoleTable_(userRecord);
+  logAudit_("registerUser", "User registered or updated.", userRecord);
+  return { ok: true, userId: userRecord.id, role: userRecord.role };
+}
+
+function saveLesson_(payload) {
+  validateRequired_(payload, ["id", "title", "teacherId", "zoomLink"]);
+  var lesson = {
+    id: safeString_(payload.id),
+    title: safeString_(payload.title),
+    course: safeString_(payload.course),
+    teacherId: safeString_(payload.teacherId),
+    date: safeString_(payload.date),
+    time: safeString_(payload.time),
+    zoomLink: safeString_(payload.zoomLink),
+    status: safeString_(payload.status || "Upcoming"),
+    notes: safeString_(payload.notes),
+    createdAt: safeString_(payload.createdAt || new Date().toISOString()),
+    updatedAt: new Date().toISOString(),
+  };
+
+  upsertRecord_("Lessons", lesson);
+  logAudit_("createLesson", "Lesson saved.", lesson);
+  return { ok: true, lessonId: lesson.id };
+}
+
+function saveAssessment_(payload) {
+  validateRequired_(payload, ["id", "title", "teacherId"]);
+  var assessment = {
+    id: safeString_(payload.id),
+    title: safeString_(payload.title),
+    course: safeString_(payload.course),
+    teacherId: safeString_(payload.teacherId),
+    dueDate: safeString_(payload.dueDate),
+    instructions: safeString_(payload.instructions),
+    assessmentMode: safeString_(payload.assessmentMode || "online"),
+    pdfUrl: safeString_(payload.pdfUrl),
+    onlineQuestions: stringifyArray_(payload.onlineQuestions),
+    totalPoints: safeString_(payload.totalPoints || 100),
+    createdAt: safeString_(payload.createdAt || new Date().toISOString()),
+    updatedAt: new Date().toISOString(),
+  };
+
+  upsertRecord_("Assessments", assessment);
+  logAudit_("createAssignment", "Assessment saved.", assessment);
+  return { ok: true, assessmentId: assessment.id };
+}
+
+function saveSubmission_(payload) {
+  var upload = saveAttachmentToDrive_(payload);
+  var submission = {
+    id: safeString_(payload.id || createId_("submission")),
+    assignmentId: safeString_(payload.assignmentId),
+    studentId: safeString_(payload.studentId),
+    answer: safeString_(payload.answer),
+    answerMap: stringifyArray_(payload.answerMap),
+    attachmentUrl: safeString_(upload.url || payload.attachmentUrl),
+    attachmentName: safeString_(upload.name || payload.attachmentName),
+    submittedAt: safeString_(payload.submittedAt || new Date().toISOString()),
+    status: safeString_(payload.status || "Pending Review"),
+    score: safeString_(payload.score),
+    feedback: safeString_(payload.feedback),
+    updatedAt: new Date().toISOString(),
+  };
+
+  validateRequired_(submission, ["assignmentId", "studentId"]);
+  upsertRecord_("Submissions", submission);
+  logAudit_("createSubmission", "Submission saved.", submission);
+  return {
+    ok: true,
+    submissionId: submission.id,
+    attachmentUrl: submission.attachmentUrl,
+    attachmentName: submission.attachmentName,
+  };
+}
+
+function markSubmission_(payload) {
+  validateRequired_(payload, ["id", "assignmentId", "studentId"]);
+  var submission = {
+    id: safeString_(payload.id),
+    assignmentId: safeString_(payload.assignmentId),
+    studentId: safeString_(payload.studentId),
+    answer: safeString_(payload.answer),
+    answerMap: stringifyArray_(payload.answerMap),
+    attachmentUrl: safeString_(payload.attachmentUrl),
+    attachmentName: safeString_(payload.attachmentName),
+    submittedAt: safeString_(payload.submittedAt),
+    status: safeString_(payload.status || "Marked"),
+    score: safeString_(payload.score),
+    feedback: safeString_(payload.feedback),
+    updatedAt: new Date().toISOString(),
+  };
+
+  upsertRecord_("Submissions", submission);
+  logAudit_("markSubmission", "Submission marked.", submission);
+  return { ok: true, submissionId: submission.id };
+}
+
+function emailMarkedSubmission_(payload) {
+  validateRequired_(payload, ["studentEmail", "studentName", "assignmentTitle"]);
+
+  var submission = payload.submission || {};
+  var answerMap = Array.isArray(submission.answerMap) ? submission.answerMap : [];
+  var responseMarkup = answerMap.length
+    ? "<ol>" +
+      answerMap
+        .map(function(item) {
+          return (
+            "<li><strong>" +
+            sanitizeHtml_(safeString_(item.prompt || "Question")) +
+            "</strong><br />" +
+            sanitizeHtml_(safeString_(item.response || "No response submitted.")) +
+            "</li>"
+          );
+        })
+        .join("") +
+      "</ol>"
+    : "<p><strong>Submission:</strong> " + sanitizeHtml_(safeString_(submission.answer || "No written response submitted.")) + "</p>";
+
+  var attachmentMarkup = safeString_(submission.attachmentUrl)
+    ? '<p><a href="' + sanitizeHtml_(submission.attachmentUrl) + '">Open submitted document</a></p>'
+    : "";
+
+  var htmlBody =
+    "<div style=\"font-family:Arial,sans-serif;color:#17211b;line-height:1.5;\">" +
+    "<p style=\"margin-bottom:6px;font-size:12px;text-transform:uppercase;letter-spacing:0.08em;color:#4f6257;\">" +
+    sanitizeHtml_(safeString_(payload.organizationHeader || payload.schoolName || APP_NAME)) +
+    "</p>" +
+    "<h2 style=\"margin:0 0 8px;\">" +
+    sanitizeHtml_(safeString_(payload.schoolName || APP_NAME)) +
+    "</h2>" +
+    "<p style=\"margin:0 0 16px;color:#53645a;\">" +
+    sanitizeHtml_(safeString_(payload.organizationAddress || "")) +
+    "</p>" +
+    "<p>Hello " +
+    sanitizeHtml_(safeString_(payload.studentName)) +
+    ",</p>" +
+    "<p>Your marked work is ready for <strong>" +
+    sanitizeHtml_(safeString_(payload.assignmentTitle)) +
+    "</strong>.</p>" +
+    "<p><strong>Teacher:</strong> " +
+    sanitizeHtml_(safeString_(payload.teacherName || "Teacher")) +
+    "<br /><strong>Score:</strong> " +
+    sanitizeHtml_(safeString_(submission.score)) +
+    "<br /><strong>Feedback:</strong> " +
+    sanitizeHtml_(safeString_(submission.feedback || "Feedback added in Edu-Track.")) +
+    "</p>" +
+    responseMarkup +
+    attachmentMarkup +
+    "<p style=\"margin-top:18px;color:#53645a;\">" +
+    sanitizeHtml_(safeString_(payload.reportFooter || "Generated by Edu-Track.")) +
+    "</p>" +
+    "</div>";
+
+  MailApp.sendEmail({
+    to: safeString_(payload.studentEmail),
+    subject: safeString_(payload.schoolName || APP_NAME) + " Marked Submission - " + safeString_(payload.assignmentTitle),
+    htmlBody: htmlBody,
+  });
+
+  logAudit_("emailMarkedSubmission", "Marked submission emailed to student.", {
+    studentEmail: safeString_(payload.studentEmail),
+    assignmentTitle: safeString_(payload.assignmentTitle),
+    submissionId: safeString_(payload.submissionId),
+  });
+
+  return { ok: true, emailed: true };
+}
+
+function savePerformance_(payload) {
+  validateRequired_(payload, ["id", "studentId", "teacherId", "subject"]);
+  var performance = {
+    id: safeString_(payload.id),
+    studentId: safeString_(payload.studentId),
+    teacherId: safeString_(payload.teacherId),
+    subject: safeString_(payload.subject),
+    term: safeString_(payload.term),
+    score: safeString_(payload.score),
+    comment: safeString_(payload.comment),
+    recordedAt: safeString_(payload.recordedAt || new Date().toISOString()),
+    updatedAt: new Date().toISOString(),
+  };
+
+  upsertRecord_("Performance", performance);
+  logAudit_("savePerformance", "Performance saved.", performance);
+  return { ok: true, performanceId: performance.id };
+}
+
+function syncSnapshot_(payload) {
+  replaceSheetData_("Users", (payload.users || []).map(function(user) {
+    return {
+      id: safeString_(user.id),
+      name: safeString_(user.name),
+      email: safeString_(user.email).toLowerCase(),
+      phone: safeString_(user.phone),
+      password: safeString_(user.password),
+      role: safeString_(user.role),
+      status: safeString_(user.status),
+      studentCode: safeString_(user.studentCode),
+      className: safeString_(user.className),
+      linkedStudentIds: stringifyArray_(user.linkedStudentIds),
+      subjects: stringifyArray_(user.subjects),
+      createdAt: safeString_(user.createdAt),
+      updatedAt: new Date().toISOString(),
+    };
+  }));
+
+  replaceSheetData_("Lessons", (payload.lessons || []).map(function(lesson) {
+    lesson.updatedAt = new Date().toISOString();
+    return lesson;
+  }));
+
+  replaceSheetData_("Assessments", (payload.assignments || []).map(function(item) {
+    return {
+      id: safeString_(item.id),
+      title: safeString_(item.title),
+      course: safeString_(item.course),
+      teacherId: safeString_(item.teacherId),
+      dueDate: safeString_(item.dueDate),
+      instructions: safeString_(item.instructions),
+      assessmentMode: safeString_(item.assessmentMode),
+      pdfUrl: safeString_(item.pdfUrl),
+      onlineQuestions: stringifyArray_(item.onlineQuestions),
+      totalPoints: safeString_(item.totalPoints),
+      createdAt: safeString_(item.createdAt),
+      updatedAt: new Date().toISOString(),
+    };
+  }));
+
+  replaceSheetData_("Submissions", (payload.submissions || []).map(function(item) {
+    return {
+      id: safeString_(item.id),
+      assignmentId: safeString_(item.assignmentId),
+      studentId: safeString_(item.studentId),
+      answer: safeString_(item.answer),
+      answerMap: stringifyArray_(item.answerMap),
+      attachmentUrl: safeString_(item.attachmentUrl),
+      attachmentName: safeString_(item.attachmentName),
+      submittedAt: safeString_(item.submittedAt),
+      status: safeString_(item.status),
+      score: safeString_(item.score),
+      feedback: safeString_(item.feedback),
+      updatedAt: new Date().toISOString(),
+    };
+  }));
+
+  replaceSheetData_("Performance", (payload.performance || []).map(function(item) {
+    item.updatedAt = new Date().toISOString();
+    return item;
+  }));
+
+  syncRoleSheetsFromUsers_();
+  logAudit_("syncSnapshot", "Snapshot sync completed.", { syncedAt: payload.syncedAt });
+  return { ok: true, message: "Snapshot synced." };
+}
+
+function syncRoleSheetsFromUsers_() {
+  var users = getSheetObjects_(getSheet_("Users"));
+  var teachers = [];
+  var students = [];
+  var parents = [];
+
+  users.forEach(function(user) {
+    var record = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      status: user.status,
+      subjects: user.subjects,
+      studentCode: user.studentCode,
+      className: user.className,
+      linkedStudentIds: user.linkedStudentIds,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
+
+    if (user.role === "teacher") {
+      teachers.push(record);
+    } else if (user.role === "student") {
+      students.push(record);
+    } else if (user.role === "parent") {
+      parents.push(record);
+    }
+  });
+
+  replaceSheetData_("Teachers", teachers);
+  replaceSheetData_("Students", students);
+  replaceSheetData_("Parents", parents);
+}
+
+function syncRoleTable_(userRecord) {
+  syncRoleSheetsFromUsers_();
+  return userRecord;
+}
+
+function ensureSchema_() {
+  var spreadsheet = getSpreadsheet_();
+  Object.keys(SHEETS).forEach(function(sheetName) {
+    ensureSheet_(sheetName, SHEETS[sheetName]);
+  });
+  removeDefaultSheetIfNeeded_(spreadsheet);
+}
+
+function ensureSheet_(sheetName, headers) {
+  var sheet = getSheet_(sheetName);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return sheet;
+  }
+
+  var currentHeaders = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), headers.length)).getValues()[0];
+  var needsReset = headers.some(function(header, index) {
+    return currentHeaders[index] !== header;
+  });
+
+  if (needsReset) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  }
+
+  return sheet;
+}
+
+function replaceSheetData_(sheetName, rows) {
+  var sheet = ensureSheet_(sheetName, SHEETS[sheetName]);
+  var headers = SHEETS[sheetName];
+  var lastRow = sheet.getLastRow();
+
+  if (lastRow > 1) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+
+  if (!rows.length) {
+    return;
+  }
+
+  var matrix = rows.map(function(row) {
+    return headers.map(function(header) {
+      return normalizeCellValue_(row[header]);
+    });
+  });
+
+  sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
+}
+
+function upsertRecord_(sheetName, record) {
+  var sheet = ensureSheet_(sheetName, SHEETS[sheetName]);
+  var headers = SHEETS[sheetName];
+  var existingRow = findRowById_(sheet, safeString_(record.id));
+  var rowValues = headers.map(function(header) {
+    return normalizeCellValue_(record[header]);
+  });
+
+  if (existingRow > 0) {
+    sheet.getRange(existingRow, 1, 1, headers.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+}
+
+function updateRecord_(sheetName, id, patch) {
+  var sheet = ensureSheet_(sheetName, SHEETS[sheetName]);
+  var headers = SHEETS[sheetName];
+  var row = findRowById_(sheet, id);
+
+  if (row < 2) {
+    return;
+  }
+
+  var current = getSheetObjects_(sheet).find(function(item) {
+    return item.id === id;
+  }) || {};
+  var next = {};
+
+  headers.forEach(function(header) {
+    next[header] = patch.hasOwnProperty(header) ? patch[header] : current[header];
+  });
+
+  var rowValues = headers.map(function(header) {
+    return normalizeCellValue_(next[header]);
+  });
+  sheet.getRange(row, 1, 1, headers.length).setValues([rowValues]);
+}
+
+function findRowById_(sheet, id) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return -1;
+  }
+
+  var values = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (var i = 0; i < values.length; i += 1) {
+    if (safeString_(values[i][0]) === id) {
+      return i + 2;
+    }
+  }
+
+  return -1;
+}
+
+function getSheetObjects_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastColumn = sheet.getLastColumn();
+  if (lastRow < 2 || lastColumn === 0) {
+    return [];
+  }
+
+  var values = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
+  var headers = values[0];
+  return values.slice(1).map(function(row) {
+    var obj = {};
+    headers.forEach(function(header, index) {
+      obj[header] = row[index];
+    });
+    return obj;
+  });
+}
+
+function getSheet_(sheetName) {
+  var spreadsheet = getSpreadsheet_();
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(sheetName);
+  }
+  return sheet;
+}
+
+function getSpreadsheet_() {
+  var scriptProps = PropertiesService.getScriptProperties();
+  var spreadsheetId = scriptProps.getProperty("EDUTRACK_SHEET_ID");
+  if (spreadsheetId) {
+    return SpreadsheetApp.openById(spreadsheetId);
+  }
+
+  var activeSpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  if (activeSpreadsheet) {
+    scriptProps.setProperty("EDUTRACK_SHEET_ID", activeSpreadsheet.getId());
+    return activeSpreadsheet;
+  }
+
+  var createdSpreadsheet = SpreadsheetApp.create(APP_NAME + " Data Hub");
+  scriptProps.setProperty("EDUTRACK_SHEET_ID", createdSpreadsheet.getId());
+  return createdSpreadsheet;
+}
+
+function saveAttachmentToDrive_(payload) {
+  var dataUrl = safeString_(payload.attachmentBase64);
+  var fileName = safeString_(payload.attachmentName);
+  if (!dataUrl || !fileName) {
+    return {
+      url: safeString_(payload.attachmentUrl),
+      name: fileName,
+    };
+  }
+
+  var parts = dataUrl.split(",");
+  if (parts.length < 2) {
+    return {
+      url: safeString_(payload.attachmentUrl),
+      name: fileName,
+    };
+  }
+
+  var mimeMatch = parts[0].match(/data:(.*);base64/);
+  var mimeType = mimeMatch && mimeMatch[1] ? mimeMatch[1] : safeString_(payload.attachmentMimeType || "application/octet-stream");
+  var bytes = Utilities.base64Decode(parts[1]);
+  var blob = Utilities.newBlob(bytes, mimeType, fileName);
+  var folder = getUploadFolder_();
+  var file = folder.createFile(blob);
+
+  return {
+    url: file.getUrl(),
+    name: file.getName(),
+  };
+}
+
+function getUploadFolder_() {
+  var scriptProps = PropertiesService.getScriptProperties();
+  var folderId = scriptProps.getProperty("EDUTRACK_UPLOAD_FOLDER_ID");
+  if (folderId) {
+    return DriveApp.getFolderById(folderId);
+  }
+
+  var folder = DriveApp.createFolder(APP_NAME + " Uploads");
+  scriptProps.setProperty("EDUTRACK_UPLOAD_FOLDER_ID", folder.getId());
+  return folder;
+}
+
+function jsonResponse(payload) {
+  return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function parseBody_(e) {
+  if (!e || !e.postData || !e.postData.contents) {
+    return {};
+  }
+
+  return JSON.parse(e.postData.contents);
+}
+
+function createOtp_() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function normalizeOtpCode_(value) {
+  return safeString_(value).replace(/\D/g, "");
+}
+
+function createId_(prefix) {
+  return prefix + "-" + Utilities.getUuid().split("-")[0];
+}
+
+function validateRequired_(payload, fields) {
+  fields.forEach(function(field) {
+    if (!safeString_(payload[field])) {
+      throw new Error("Missing required field: " + field);
+    }
+  });
+}
+
+function safeString_(value) {
+  return value === null || value === undefined ? "" : String(value).trim();
+}
+
+function sanitizeHtml_(value) {
+  return safeString_(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function stringifyArray_(value) {
+  if (!value) {
+    return "";
+  }
+
+  if (Array.isArray(value)) {
+    return JSON.stringify(value);
+  }
+
+  return safeString_(value);
+}
+
+function parseJsonArray_(value) {
+  if (!value) {
+    return [];
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    return [];
+  }
+}
+
+function normalizeCellValue_(value) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (Array.isArray(value) || typeof value === "object") {
+    return JSON.stringify(value);
+  }
+
+  return value;
+}
+
+function logAudit_(action, message, payload) {
+  upsertRecord_("AuditLog", {
+    id: createId_("audit"),
+    action: action,
+    message: message,
+    payload: normalizeCellValue_(payload),
+    createdAt: new Date().toISOString(),
+  });
+}
+
+function removeDefaultSheetIfNeeded_(spreadsheet) {
+  var sheet = spreadsheet.getSheetByName("Sheet1");
+  if (!sheet) {
+    return;
+  }
+
+  if (spreadsheet.getSheets().length > 1 && sheet.getLastRow() <= 1 && sheet.getLastColumn() <= 1) {
+    spreadsheet.deleteSheet(sheet);
+  }
+}
