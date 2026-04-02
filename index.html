@@ -16,19 +16,20 @@
     <div class="page-shell">
       <section class="auth-panel" id="authPanel">
         <div class="auth-copy">
-          <span class="eyebrow">Edu-Track</span>
-          <h1>One online school hub for learning, teaching and performance tracking.</h1>
+          <div class="banner" style="background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: white; padding: 1.5rem 2rem; border-radius: 20px; width: 100%; margin-bottom: 2rem; box-shadow: var(--shadow);">
+            <h1 style="color: white; font-size: clamp(1.5rem, 2.5vw, 2.2rem); margin: 0; max-width: 100%;">Edu-Track online school hub for learning, teaching and performance tracking</h1>
+          </div>
           <p>
             Teachers run Zoom lessons, students submit assignments, parents track
             results, and administrators manage school accounts, all from one
             responsive dashboard.
           </p>
           <div class="feature-pills">
-            <span>Zoom lessons</span>
-            <span>Assignments & marking</span>
-            <span>Parent performance access</span>
-            <span>Google Sheets sync</span>
-            <span>OTP registration</span>
+            <button onclick="handleFeatureClick('lessons')" style="background: var(--card-orchid); color: #5f2d8c; cursor: pointer; font-weight: bold; border-radius: 18px; padding: 1rem; border: 1px solid rgba(17, 35, 28, 0.1);">Zoom lessons</button>
+            <button onclick="handleFeatureClick('assignments')" style="background: var(--card-sunrise); color: #8d471f; cursor: pointer; font-weight: bold; border-radius: 18px; padding: 1rem; border: 1px solid rgba(17, 35, 28, 0.1);">Assessment & Marking</button>
+            <button onclick="handleFeatureClick('performance')" style="background: var(--card-sky); color: #004d80; cursor: pointer; font-weight: bold; border-radius: 18px; padding: 1rem; border: 1px solid rgba(17, 35, 28, 0.1);">Parents Performance access</button>
+            <button onclick="handleFeatureClick('dashboard')" style="background: var(--card-mint); color: #0b512c; cursor: pointer; font-weight: bold; border-radius: 18px; padding: 1rem; border: 1px solid rgba(17, 35, 28, 0.1);">Google sheet sync</button>
+            <button onclick="handleFeatureClick('register')" style="background: var(--card-cream); color: #71410d; cursor: pointer; font-weight: bold; border-radius: 18px; padding: 1rem; border: 1px solid rgba(17, 35, 28, 0.1);">OTP registration</button>
           </div>
           <div class="launch-strip">
             <article>
@@ -219,5 +220,24 @@
     </div>
 
     <script src="./app.js"></script>
+    <script>
+      function handleFeatureClick(section) {
+        const sessionUser = typeof session !== 'undefined' ? session.currentUserId : null;
+        if (sessionUser) {
+          if (section === 'register') {
+            uiState.activeSection = 'dashboard';
+          } else {
+            uiState.activeSection = section;
+          }
+          showApp();
+        } else {
+          document.querySelector('[data-auth-tab="register"]').click();
+          elements.authCard = document.querySelector('.auth-card');
+          if (elements.authCard) {
+            elements.authCard.scrollIntoView({ behavior: 'smooth' });
+          }
+        }
+      }
+    </script>
   </body>
 </html>

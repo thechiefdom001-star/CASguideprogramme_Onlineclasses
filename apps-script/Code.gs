@@ -16,6 +16,7 @@ var SHEETS = {
     "createdAt",
     "updatedAt",
   ],
+  Administrators: ["id", "name", "email", "phone", "status", "createdAt", "updatedAt"],
   Teachers: ["id", "name", "email", "phone", "status", "subjects", "createdAt", "updatedAt"],
   Students: ["id", "name", "email", "phone", "status", "studentCode", "className", "createdAt", "updatedAt"],
   Parents: ["id", "name", "email", "phone", "status", "linkedStudentIds", "createdAt", "updatedAt"],
@@ -65,10 +66,14 @@ var SHEETS = {
 
 function onOpen() {
   ensureSchema_();
-  SpreadsheetApp.getUi()
-    .createMenu("Edu-Track")
-    .addItem("Initialize Sheets", "initializeEduTrack")
-    .addToUi();
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu("Edu-Track")
+      .addItem("Initialize Sheets", "initializeEduTrack")
+      .addToUi();
+  } catch (e) {
+    // Ignore error if not running with a UI context
+  }
 }
 
 function onInstall() {
@@ -571,6 +576,7 @@ function syncRoleSheetsFromUsers_() {
   var teachers = [];
   var students = [];
   var parents = [];
+  var administrators = [];
 
   users.forEach(function(user) {
     var record = {
@@ -593,12 +599,15 @@ function syncRoleSheetsFromUsers_() {
       students.push(record);
     } else if (user.role === "parent") {
       parents.push(record);
+    } else if (user.role === "administrator") {
+      administrators.push(record);
     }
   });
 
   replaceSheetData_("Teachers", teachers);
   replaceSheetData_("Students", students);
   replaceSheetData_("Parents", parents);
+  replaceSheetData_("Administrators", administrators);
 }
 
 function syncRoleTable_(userRecord) {

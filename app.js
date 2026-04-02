@@ -23,6 +23,7 @@ const seedState = {
     masterAdminChannel: "email",
     masterAdminContact: "admin@edutrack.app",
     lastSyncedAt: "",
+    registrationCharge: "500",
   },
   users: [
     {
@@ -221,6 +222,7 @@ const uiState = {
   syncingData: false,
   publishingAssignment: false,
   assignmentBuilder: {
+    tab: "questions",
     draft: {},
     questions: [],
   },
@@ -557,30 +559,35 @@ function syncAssignmentBuilderFromDom() {
   }
 
   const formData = new FormData(form);
+  const draft = uiState.assignmentBuilder.draft || {};
+  
   uiState.assignmentBuilder.draft = {
-    title: String(formData.get("title") || ""),
-    instructions: String(formData.get("instructions") || ""),
-    course: String(formData.get("course") || ""),
-    dueDate: String(formData.get("dueDate") || ""),
-    totalPoints: String(formData.get("totalPoints") || "100"),
-    assessmentMode: String(formData.get("assessmentMode") || "online"),
-    pdfUrl: String(formData.get("pdfUrl") || ""),
+    title: formData.has("title") ? String(formData.get("title") || "") : draft.title,
+    instructions: formData.has("instructions") ? String(formData.get("instructions") || "") : draft.instructions,
+    course: formData.has("course") ? String(formData.get("course") || "") : draft.course,
+    dueDate: formData.has("dueDate") ? String(formData.get("dueDate") || "") : draft.dueDate,
+    totalPoints: formData.has("totalPoints") ? String(formData.get("totalPoints") || "100") : draft.totalPoints,
+    assessmentMode: formData.has("assessmentMode") ? String(formData.get("assessmentMode") || "online") : draft.assessmentMode,
+    pdfUrl: formData.has("pdfUrl") ? String(formData.get("pdfUrl") || "") : draft.pdfUrl,
   };
-  const currentQuestions = uiState.assignmentBuilder.questions.map((question) =>
-    createQuestionDraft({
-      id: question.id,
-      prompt: formData.get(`question_prompt_${question.id}`),
-      type: formData.get(`question_type_${question.id}`) || question.type,
-      helpText: formData.get(`question_help_${question.id}`),
-      options: Array.from(
-        form.querySelectorAll(`[data-question-option="${question.id}"]`),
-        (input) => input.value,
-      ),
-      required: formData.get(`question_required_${question.id}`) === "on",
-    }),
-  );
 
-  uiState.assignmentBuilder.questions = currentQuestions;
+  const tab = uiState.assignmentBuilder.tab || "questions";
+  if (tab === "questions") {
+    const currentQuestions = uiState.assignmentBuilder.questions.map((question) =>
+      createQuestionDraft({
+        id: question.id,
+        prompt: formData.get(`question_prompt_${question.id}`),
+        type: formData.get(`question_type_${question.id}`) || question.type,
+        helpText: formData.get(`question_help_${question.id}`),
+        options: Array.from(
+          form.querySelectorAll(`[data-question-option="${question.id}"]`),
+          (input) => input.value,
+        ),
+        required: formData.get(`question_required_${question.id}`) === "on",
+      }),
+    );
+    uiState.assignmentBuilder.questions = currentQuestions;
+  }
 }
 
 function buildQuestionCards() {
@@ -609,6 +616,8 @@ function buildQuestionCards() {
                 <option value="essay" ${question.type === "essay" ? "selected" : ""}>Essay</option>
                 <option value="multiple_choice" ${question.type === "multiple_choice" ? "selected" : ""}>Options (single choice)</option>
                 <option value="checkboxes" ${question.type === "checkboxes" ? "selected" : ""}>Options (multiple choice)</option>
+                <option value="math_equation" ${question.type === "math_equation" ? "selected" : ""}>Math Equation</option>
+                <option value="file_upload" ${question.type === "file_upload" ? "selected" : ""}>File Upload (Show Workings)</option>
               </select>
             </label>
             <label class="checkbox-row">
@@ -2926,6 +2935,8 @@ function renderLessonForm() {
 function renderAssignmentForm() {
   ensureAssignmentBuilder();
   const draft = uiState.assignmentBuilder.draft;
+  const tab = uiState.assignmentBuilder.tab || "questions";
+  
   return `
     <form id="assignmentForm" class="table-form form-builder-shell">
       <section class="form-builder-banner">
@@ -2933,13 +2944,14 @@ function renderAssignmentForm() {
         <h4>Create a polished assessment like Google Forms or Microsoft Forms.</h4>
         <p>Set a title, due date, PDF attachment and build question cards students can answer directly inside Edu-Track.</p>
         <div class="builder-tabs">
-          <span class="builder-tab active">Questions</span>
-          <span class="builder-tab">Responses</span>
-          <span class="builder-tab">Settings</span>
+          <span class="builder-tab ${tab === "questions" ? "active" : ""}" data-assignment-tab="questions">Questions</span>
+          <span class="builder-tab ${tab === "responses" ? "active" : ""}" data-assignment-tab="responses">Responses</span>
+          <span class="builder-tab ${tab === "settings" ? "active" : ""}" data-assignment-tab="settings">Settings</span>
         </div>
       </section>
       ${renderInlineNotice(uiState.notice, uiState.noticeTone)}
 
+      ${tab === "questions" ? `
       <section class="form-builder-section">
         <label>
           <span>Assessment title</span>
@@ -2952,10 +2964,38 @@ function renderAssignmentForm() {
       </section>
 
       <section class="form-builder-section">
+        <div class="panel-header">
+          <div>
+            <h4>Questions</h4>
+            <p class="muted">Build short-answer, paragraph, and Math items learners will fill out.</p>
+          </div>
+        </div>
+        <div class="builder-actions" style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem;">
+          <button type="button" class="secondary-btn small-btn" data-add-question="multiple_choice">+ Options</button>
+          <button type="button" class="secondary-btn small-btn" data-add-question="short">+ Short Text</button>
+          <button type="button" class="secondary-btn small-btn" data-add-question="paragraph">+ Paragraph</button>
+          <button type="button" class="chip-btn small-btn" data-add-question="math_equation">+ Math Equation Entry</button>
+          <button type="button" class="chip-btn small-btn" data-add-question="file_upload">+ File Upload / Workings</button>
+        </div>
+        <div class="table-grid" style="grid-template-columns: 1fr;">
+          ${buildQuestionCards()}
+        </div>
+      </section>
+      <div class="form-actions">
+        <span class="table-note">Review Settings and Responses in the tabs above before publishing.</span>
+        <button class="primary-btn" type="submit" ${uiState.publishingAssignment ? "disabled" : ""}>${uiState.publishingAssignment ? "Publishing..." : "Publish assessment"}</button>
+      </div>
+      ` : ""}
+      
+      ${tab === "settings" ? `
+      <!-- Hidden inputs to persist title/instructions from the other tab if they submit here -->
+      <input type="hidden" name="title" value="${escapeHtml(draft.title)}" />
+      <input type="hidden" name="instructions" value="${escapeHtml(draft.instructions)}" />
+      <section class="form-builder-section">
         <div class="triple-grid">
           <label>
             <span>Course</span>
-            <input type="text" name="course" value="${escapeHtml(draft.course)}" placeholder="Science" required />
+            <input type="text" name="course" value="${escapeHtml(draft.course)}" placeholder="Mathematics" required />
           </label>
           <label>
             <span>Due date</span>
@@ -2981,29 +3021,26 @@ function renderAssignmentForm() {
           </label>
         </div>
       </section>
-
-      <section class="form-builder-section">
-        <div class="panel-header">
-          <div>
-            <h4>Questions</h4>
-            <p class="muted">Build short-answer and paragraph items learners will fill in online.</p>
-          </div>
-        </div>
-        <div class="builder-actions">
-          <button type="button" class="secondary-btn small-btn" data-add-question="multiple_choice">Add options</button>
-          <button type="button" class="secondary-btn small-btn" data-add-question="short">Add short answer</button>
-          <button type="button" class="secondary-btn small-btn" data-add-question="paragraph">Add paragraph</button>
-          <button type="button" class="secondary-btn small-btn" data-add-question="essay">Add essay</button>
-        </div>
-        <div class="table-grid">
-          ${buildQuestionCards()}
-        </div>
-      </section>
-
       <div class="form-actions">
-        <span class="table-note">Use App Settings to connect the live Apps Script backend for production delivery and syncing.</span>
+        <span class="table-note">Use App Settings to connect the live Apps Script backend for production delivery.</span>
         <button class="primary-btn" type="submit" ${uiState.publishingAssignment ? "disabled" : ""}>${uiState.publishingAssignment ? "Publishing..." : "Publish assessment"}</button>
       </div>
+      ` : ""}
+
+      ${tab === "responses" ? `
+      <section class="form-builder-section">
+        <div class="empty-state">
+          <strong>No responses yet</strong>
+          <p>Once you publish this draft, student submissions for it will appear under the Marking tab.</p>
+        </div>
+      </section>
+      <!-- Hidden so submit still works if accidentally triggered -->
+      <input type="hidden" name="title" value="${escapeHtml(draft.title)}" />
+      <input type="hidden" name="instructions" value="${escapeHtml(draft.instructions)}" />
+      <input type="hidden" name="course" value="${escapeHtml(draft.course)}" />
+      <input type="hidden" name="dueDate" value="${escapeHtml(draft.dueDate)}" />
+      <input type="hidden" name="totalPoints" value="${escapeHtml(draft.totalPoints)}" />
+      ` : ""}
     </form>
   `;
 }
@@ -3248,6 +3285,10 @@ function renderStudentSubmissionForms(assignments, submissions, user) {
                                         })
                                         .join("")}
                                     </div>`
+                                  : item.type === "math_equation"
+                                    ? `<input type="text" name="${escapeHtml(item.fieldName)}" placeholder="Type math expression (e.g. x^2 + 2x = 0)" value="${escapeHtml(item.response)}" ${item.required ? "required" : ""} style="font-family: monospace;" />`
+                                  : item.type === "file_upload"
+                                    ? `<p class="muted" style="margin-bottom:0.5rem">Provide workings by uploading a supported file or typing a link below in your general answer.</p>`
                                   : `<textarea name="${escapeHtml(item.fieldName)}" rows="${item.type === "essay" ? 6 : 3}" placeholder="Write your answer here." ${item.required ? "required" : ""}>${escapeHtml(item.response)}</textarea>`
                           }
                         </label>
@@ -3440,6 +3481,10 @@ function renderEnhancedIntegrationForm() {
         <textarea name="organizationAddress" rows="3" placeholder="P.O. Box, physical address, phone and email" required>${escapeHtml(state.config.organizationAddress || "")}</textarea>
       </label>
       <div class="split-grid">
+        <label>
+          <span>Registration charge (KES)</span>
+          <input type="number" name="registrationCharge" value="${escapeHtml(state.config.registrationCharge || "")}" placeholder="e.g. 500" />
+        </label>
         <label>
           <span>Master admin approval channel</span>
           <select name="masterAdminChannel">
@@ -3654,13 +3699,15 @@ async function handleRegistration(event) {
 
   try {
     await postToAppsScript("registerUser", { ...newUser });
+    setTimeout(syncAllData, 1000);
   } catch (error) {
     setNotice("Account created locally. Remote Apps Script registration was not reached.", "warning");
   }
 
   addActivity(`${newUser.name} completed ${role} registration using OTP verification.`, "success");
   uiState.pendingOtp = null;
-  setAuthStatus("Registration successful. You can now sign in.");
+  const charge = state.config.registrationCharge || "500";
+  setAuthStatus(`Registration successful. Please pay KES ${charge} via Safaricom Paybill or Airtel Money to activate your account. You can now sign in.`);
   form.reset();
   uiState.authTab = "signin";
   renderAuthTabs();
@@ -3771,6 +3818,14 @@ async function handleDelegatedClicks(event) {
     saveState();
     setNotice("Your Apps Script URL has been inserted into App Settings.", "success");
     renderSidebar();
+    renderApp();
+    return;
+  }
+
+  const builderTabButton = event.target.closest("[data-assignment-tab]");
+  if (builderTabButton) {
+    syncAssignmentBuilderFromDom();
+    uiState.assignmentBuilder.tab = builderTabButton.dataset.assignmentTab;
     renderApp();
     return;
   }
@@ -4004,6 +4059,7 @@ async function handleDelegatedSubmits(event) {
     setNotice(`${newUser.name} has been added successfully.`, "success");
     try {
       await postToAppsScript("registerUser", { ...newUser });
+      setTimeout(syncAllData, 1000);
     } catch (error) {
       setNotice(`${newUser.name} was saved locally, but remote registration did not complete.`, "warning");
     }
@@ -4295,6 +4351,7 @@ async function handleDelegatedSubmits(event) {
     state.config.masterAdminContact = String(formData.get("masterAdminContact")).trim();
     state.config.appScriptUrl = String(formData.get("appScriptUrl")).trim();
     state.config.reportFooter = String(formData.get("reportFooter")).trim();
+    state.config.registrationCharge = String(formData.get("registrationCharge")).trim();
     saveState();
     setNotice(
       state.config.appScriptUrl
