@@ -111,6 +111,15 @@
                 <input type="password" name="password" placeholder="Create password" required />
               </label>
               <label>
+                <span>Payment Code (Optional)</span>
+                <input type="text" name="paymentCode" placeholder="e.g. M-Pesa Code" />
+              </label>
+            </div>
+            <div id="registrationPaymentInfo" class="hidden" style="margin-top: 1rem; border: 1px solid var(--border); border-radius: 12px; padding: 1.2rem; background: var(--card-cream); color: #71410d;">
+              <!-- Populated dynamically via JS -->
+            </div>
+            <div class="grid-2" style="margin-top: 1rem;">
+              <label>
                 <span>Student ID / Child ID</span>
                 <input type="text" name="referenceId" placeholder="Optional link code" />
               </label>
@@ -217,6 +226,91 @@
           </main>
         </div>
       </section>
+    </div>
+
+    <div id="paymentModalOverlay" class="modal-overlay hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: flex; align-items: center; justify-content: center;">
+      <div class="auth-card" style="margin: 0; width: 90%; max-width: 540px; max-height: 92vh; overflow-y: auto;">
+        <div class="auth-card-head">
+          <h2>Registration Payment</h2>
+          <p>Complete your registration fee of <strong>KES <span id="paymentAmountDisplay">500</span></strong> via mobile money.</p>
+        </div>
+
+        <div class="tabs" style="grid-template-columns: repeat(3, 1fr);">
+          <button type="button" class="tab active" data-payment-tab="mpesa">M-Pesa Push</button>
+          <button type="button" class="tab" data-payment-tab="airtel">Airtel Money</button>
+          <button type="button" class="tab" data-payment-tab="manual">Manual Paybill</button>
+        </div>
+
+        <!-- M-Pesa Push tab -->
+        <div id="paymentMpesaSection" style="margin-top: 1.5rem;">
+          <div id="mpesaDetailsCard" style="background: linear-gradient(135deg, #006633, #004d26); color: white; padding: 1.2rem; border-radius: 14px; margin-bottom: 1rem;">
+            <p style="margin: 0 0 0.4rem; font-size: 0.8rem; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.05em;">M-Pesa Paybill</p>
+            <p style="margin: 0 0 0.5rem; font-size: 1.5rem; font-weight: 700; letter-spacing: 0.05em;" id="mpesaPaybillDisplay">—</p>
+            <p style="margin: 0 0 0.25rem; font-size: 0.85rem; opacity: 0.85;">Business Name: <strong id="mpesaNameDisplay">—</strong></p>
+            <p style="margin: 0; font-size: 0.85rem; opacity: 0.85;">Account No: <strong id="mpesaAccountDisplay">—</strong></p>
+          </div>
+          <p style="margin-bottom: 1rem; color: var(--muted); font-size: 0.9rem;">An M-Pesa prompt will be sent to <strong id="mpesaPhoneDisplay">your phone</strong>. Enter your PIN to pay.</p>
+          <button type="button" class="primary-btn" id="sendMpesaPushBtn" style="width: 100%; background: #006633;">Send M-Pesa Prompt</button>
+        </div>
+
+        <!-- Airtel Money tab -->
+        <div id="paymentAirtelSection" class="hidden" style="margin-top: 1.5rem;">
+          <div id="airtelDetailsCard" style="background: linear-gradient(135deg, #cc0000, #990000); color: white; padding: 1.2rem; border-radius: 14px; margin-bottom: 1rem;">
+            <p style="margin: 0 0 0.4rem; font-size: 0.8rem; opacity: 0.8; text-transform: uppercase; letter-spacing: 0.05em;">Airtel Money Paybill</p>
+            <p style="margin: 0 0 0.5rem; font-size: 1.5rem; font-weight: 700; letter-spacing: 0.05em;" id="airtelPaybillDisplay">—</p>
+            <p style="margin: 0 0 0.25rem; font-size: 0.85rem; opacity: 0.85;">Business Name: <strong id="airtelNameDisplay">—</strong></p>
+            <p style="margin: 0; font-size: 0.85rem; opacity: 0.85;">Account No: <strong id="airtelAccountDisplay">—</strong></p>
+          </div>
+          <p style="margin-bottom: 1rem; color: var(--muted); font-size: 0.9rem;">An Airtel Money prompt will be sent to <strong id="airtelPhoneDisplay">your phone</strong>. Enter your PIN to pay.</p>
+          <button type="button" class="primary-btn" id="sendAirtelPushBtn" style="width: 100%; background: #cc0000;">Send Airtel Prompt</button>
+        </div>
+
+        <!-- Manual Paybill tab -->
+        <div id="paymentManualSection" class="hidden" style="margin-top: 1.5rem;">
+          <div style="background: rgba(17, 35, 28, 0.06); border: 1px solid rgba(17, 35, 28, 0.12); padding: 1.2rem; border-radius: 14px; margin-bottom: 1rem; display: grid; gap: 0.6rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: var(--muted); font-size: 0.85rem;">Paybill Number</span>
+              <strong id="manualPaybillDisplay" style="font-size: 1.1rem;">—</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: var(--muted); font-size: 0.85rem;">Business Name</span>
+              <strong id="manualNameDisplay">—</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: var(--muted); font-size: 0.85rem;">Account Number</span>
+              <strong id="manualAccountDisplay">—</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: var(--muted); font-size: 0.85rem;">Amount (KES)</span>
+              <strong id="manualAmountDisplay">—</strong>
+            </div>
+          </div>
+          <label>
+            <span>M-Pesa / Airtel Transaction ID</span>
+            <input type="text" id="transactionId" placeholder="e.g. QHE1234ABC" style="text-transform: uppercase;" />
+          </label>
+          <button type="button" class="primary-btn" id="verifyManualBtn" style="width: 100%; margin-top: 0.75rem;">Verify & Complete Payment</button>
+        </div>
+
+        <p class="status-message" id="paymentStatus" style="margin-top: 1rem;"></p>
+        <button type="button" class="ghost-btn" id="cancelPaymentBtn" style="width: 100%; margin-top: 0.75rem;">Cancel Registration</button>
+      </div>
+    </div>
+
+    <!-- Phone OTP display overlay (USSD-style) -->
+    <div id="phoneOtpOverlay" class="hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 1100; display: flex; align-items: center; justify-content: center;">
+      <div style="background: #1a1a2e; color: white; border-radius: 20px; padding: 2rem; max-width: 340px; width: 90%; text-align: center; box-shadow: 0 40px 80px rgba(0,0,0,0.5);">
+        <div style="background: rgba(255,255,255,0.08); border-radius: 12px; padding: 1rem; margin-bottom: 1.5rem;">
+          <p style="margin: 0 0 0.5rem; font-size: 0.75rem; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.08em;">USSD Message Received</p>
+          <p style="margin: 0 0 0.3rem; font-size: 0.85rem; opacity: 0.8;">To: <span id="otpPhoneNumberDisplay">+254700000000</span></p>
+        </div>
+        <div style="background: rgba(27, 143, 90, 0.15); border: 1px solid rgba(27, 143, 90, 0.3); border-radius: 14px; padding: 1.5rem; margin-bottom: 1.5rem;">
+          <p style="margin: 0 0 0.5rem; font-size: 0.85rem; opacity: 0.8;">Edu-Track OTP Code:</p>
+          <p style="margin: 0; font-size: 2.5rem; font-weight: 700; letter-spacing: 0.2em; color: #4ade80;" id="otpCodeDisplay">123456</p>
+          <p style="margin: 0.75rem 0 0; font-size: 0.75rem; opacity: 0.6;">Valid for 10 minutes. Do not share.</p>
+        </div>
+        <button type="button" class="primary-btn" onclick="document.getElementById('phoneOtpOverlay').classList.add('hidden')" style="width: 100%;">Got it — Enter OTP</button>
+      </div>
     </div>
 
     <script src="./app.js"></script>

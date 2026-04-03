@@ -470,6 +470,7 @@ button:disabled {
 }
 
 .sidebar {
+  display: flex;
   background: var(--sidebar);
   color: white;
   padding: 1.5rem;
@@ -478,6 +479,7 @@ button:disabled {
 }
 
 .brand-block {
+  display: flex;
   flex-direction: column;
   gap: 0.65rem;
 }
@@ -538,6 +540,7 @@ button:disabled {
 }
 
 .topbar {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 1.25rem 1.5rem 0;
@@ -545,7 +548,9 @@ button:disabled {
 
 .topbar-left,
 .topbar-actions {
+  display: flex;
   align-items: center;
+  gap: 1.25rem;
 }
 
 .welcome-line {

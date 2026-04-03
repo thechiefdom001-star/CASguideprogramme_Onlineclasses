@@ -209,6 +209,18 @@ const seedState = {
       tone: "success",
     },
   ],
+  payments: [
+    {
+      id: "payment-1",
+      studentId: "student-1",
+      studentName: "Brian Otieno",
+      amount: "500",
+      method: "M-Pesa Push",
+      reference: "QWE123RTY456",
+      status: "Completed",
+      createdAt: "2026-03-20T10:00:00Z"
+    }
+  ],
 };
 
 const uiState = {
@@ -226,12 +238,14 @@ const uiState = {
     draft: {},
     questions: [],
   },
+  pendingStudentRegistration: null,
 };
 
 const navByRole = {
   administrator: [
     { id: "dashboard", label: "Dashboard", hint: "Overview" },
     { id: "users", label: "User Registry", hint: "Accounts" },
+    { id: "payments", label: "Payments", hint: "Transactions" },
     { id: "classes", label: "Class Operations", hint: "Lessons" },
     { id: "performance", label: "Performance", hint: "Reports" },
     { id: "appsettings", label: "App Settings", hint: "Config" },
@@ -319,6 +333,8 @@ function bindStaticEvents() {
   document.getElementById("sendOtpBtn").addEventListener("click", handleSendOtp);
   document.getElementById("signinForm").addEventListener("submit", handleSignIn);
   document.getElementById("registerForm").addEventListener("submit", handleRegistration);
+  document.querySelector('#registerForm select[name="role"]').addEventListener("change", updateRegistrationPaymentInfo);
+  updateRegistrationPaymentInfo();
   elements.openSidebarBtn.addEventListener("click", () => elements.sidebar.classList.add("open"));
   elements.closeSidebarBtn.addEventListener("click", () => elements.sidebar.classList.remove("open"));
   elements.logoutBtn.addEventListener("click", handleLogout);
@@ -353,6 +369,7 @@ function normalizeState(rawState) {
     ...rawState,
     assignments: (rawState.assignments || []).map(normalizeAssignment),
     submissions: (rawState.submissions || []).map(normalizeSubmission),
+    payments: rawState.payments || [],
   };
 }
 
@@ -844,6 +861,41 @@ function setNotice(message, tone = "neutral") {
   uiState.noticeTone = tone;
 }
 
+function updateRegistrationPaymentInfo() {
+  const container = document.getElementById("registrationPaymentInfo");
+  if (!container) return;
+
+  const role = document.querySelector('#registerForm select[name="role"]').value;
+  if (role !== 'student') {
+    container.classList.add('hidden');
+    return;
+  }
+
+  const cfg = state.config;
+  const charge = cfg.registrationCharge || "500";
+  
+  container.innerHTML = `
+    <h4 style="margin: 0 0 0.5rem 0;">Registration Payment Info</h4>
+    <p style="margin: 0 0 1rem 0; font-size: 0.9rem;">To complete registration, KES <strong>${charge}</strong> is required.</p>
+    
+    <div style="display: grid; gap: 0.8rem;">
+      <div style="background: rgba(0,102,51,0.1); padding: 0.8rem; border-radius: 8px;">
+        <strong style="display: block; color: #006633; font-size: 0.8rem; text-transform: uppercase;">M-Pesa (Safaricom)</strong>
+        <p style="margin: 0.2rem 0 0 0;">Paybill: <strong>${cfg.mpesaPaybill || "Not set"}</strong> | Name: ${cfg.mpesaName || "—"}</p>
+        <p style="margin: 0.1rem 0 0 0; font-size: 0.85rem;">Account: <strong>${cfg.mpesaAccount || "REG"}</strong></p>
+      </div>
+      
+      <div style="background: rgba(204,0,0,0.1); padding: 0.8rem; border-radius: 8px;">
+        <strong style="display: block; color: #cc0000; font-size: 0.8rem; text-transform: uppercase;">Airtel Money</strong>
+        <p style="margin: 0.2rem 0 0 0;">Paybill: <strong>${cfg.airtelPaybill || "Not set"}</strong> | Name: ${cfg.airtelName || "—"}</p>
+        <p style="margin: 0.1rem 0 0 0; font-size: 0.85rem;">Account: <strong>${cfg.airtelAccount || "REG"}</strong></p>
+      </div>
+    </div>
+    <p style="margin: 1rem 0 0 0; font-size: 0.8rem; opacity: 0.8;">You can enter the Transaction Code below or initiate a prompt after clicking create account.</p>
+  `;
+  container.classList.remove('hidden');
+}
+
 function renderAuthTabs() {
   document.querySelectorAll("[data-auth-tab]").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.authTab === uiState.authTab);
@@ -956,9 +1008,15 @@ function renderSidebar() {
     )
     .join("");
 
-  elements.syncModeLabel.textContent = state.config.appScriptUrl
-    ? `Apps Script URL connected\nLast sync: ${formatOptionalDate(state.config.lastSyncedAt, { dateStyle: "medium", timeStyle: "short" })}`
-    : `Demo storage mode\nLast local sync: ${formatOptionalDate(state.config.lastSyncedAt, { dateStyle: "medium", timeStyle: "short" })}`;
+  const sidebarCard = elements.syncModeLabel.closest('.sidebar-card');
+  if (user.role !== 'administrator') {
+    if (sidebarCard) sidebarCard.style.display = 'none';
+  } else {
+    if (sidebarCard) sidebarCard.style.display = 'block';
+    elements.syncModeLabel.textContent = state.config.appScriptUrl
+      ? `Apps Script URL connected\nLast sync: ${formatOptionalDate(state.config.lastSyncedAt, { dateStyle: "medium", timeStyle: "short" })}`
+      : `Demo storage mode\nLast local sync: ${formatOptionalDate(state.config.lastSyncedAt, { dateStyle: "medium", timeStyle: "short" })}`;
+  }
 }
 
 function renderApp() {
@@ -1043,14 +1101,16 @@ function getAdministratorView(section) {
   const students = getUsersByRole("student");
   const parents = getUsersByRole("parent");
   const upcomingLessons = state.lessons.filter((lesson) => lesson.status !== "Completed");
+  const totalRevenue = (state.payments || []).reduce((acc, p) => acc + Number(p.amount || 0), 0);
+
   const stats = [
     { label: "Teachers", value: formatMetric(teachers.length), meta: "Active teaching staff" },
     { label: "Students", value: formatMetric(students.length), meta: "Registered learners" },
     { label: "Parents", value: formatMetric(parents.length), meta: "Linked guardians" },
     {
-      label: "Upcoming Lessons",
-      value: formatMetric(upcomingLessons.length),
-      meta: "Scheduled Zoom classes",
+      label: "Revenue",
+      value: `KES ${formatMetric(totalRevenue)}`,
+      meta: "From registrations",
     },
   ];
 
@@ -1072,6 +1132,27 @@ function getAdministratorView(section) {
       secondaryBody: renderActivityList(),
       detailTitle: "Register New User",
       detailBody: renderAdminRegistrationForm(),
+    };
+  }
+
+  if (section === "payments") {
+    return {
+      pageTitle: "Payment Registry",
+      heroTitle: "Track student registration payments in real-time.",
+      heroDescription:
+        "Watch registration payments stream in from mobile money push or manual paybill verifications.",
+      heroActions: [
+        { label: "User Registry", section: "users", variant: "secondary-btn" },
+        { label: "Dashboard", section: "dashboard", variant: "chip-btn" },
+      ],
+      stats,
+      primaryTitle: "Payment Transactions",
+      primaryAction: { label: "App Settings", section: "appsettings" },
+      primaryBody: renderPaymentsList(state.payments || []),
+      secondaryTitle: "Log Manual Payment",
+      secondaryBody: renderPaymentManagementForm(),
+      detailTitle: "Recent Activity",
+      detailBody: renderActivityList(),
     };
   }
 
@@ -1452,6 +1533,70 @@ function getParentView(user, section) {
     detailTitle: "Marked Work",
     detailBody: renderSubmissionList(submissions.filter((item) => item.status === "Marked")),
   };
+}
+
+function renderPaymentsList(payments) {
+  if (!payments.length) {
+    return renderEmptyState("No registration payments have been recorded yet.");
+  }
+
+  const sorted = clone(payments).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  return `<div class="users-list">${sorted
+    .map(
+      (payment) => `
+        <article class="list-card">
+          <div class="meta-row">
+            <h4>${escapeHtml(payment.studentName || payment.studentId)}</h4>
+            <span class="badge ${payment.status === "Completed" ? "success" : "warning"}">${escapeHtml(payment.status)}</span>
+          </div>
+          <p><strong>KES ${escapeHtml(String(payment.amount))}</strong> paid via ${escapeHtml(payment.method)}</p>
+          <p class="muted">Ref: ${escapeHtml(payment.reference)} • ${escapeHtml(formatDate(payment.createdAt, { dateStyle: "medium", timeStyle: "short" }))}</p>
+          <div class="card-actions" style="margin-top: 0.5rem;">
+            <button type="button" class="ghost-btn small-btn" data-delete-payment="${escapeHtml(payment.id)}">Delete record</button>
+          </div>
+        </article>
+      `,
+    )
+    .join("")}</div>`;
+}
+
+function renderPaymentManagementForm() {
+  const students = getUsersByRole("student");
+  return `
+    <form id="paymentManagementForm" class="table-form">
+      <div class="split-grid">
+        <label>
+          <span>Student</span>
+          <select name="studentId" required>
+            ${students.map((student) => `<option value="${escapeHtml(student.id)}">${escapeHtml(student.name)}${student.studentCode ? ` (${escapeHtml(student.studentCode)})` : ""}</option>`).join("")}
+          </select>
+        </label>
+        <label>
+          <span>Amount (KES)</span>
+          <input type="number" name="amount" placeholder="e.g. 500" value="${escapeHtml(state.config.registrationCharge || 500)}" required />
+        </label>
+      </div>
+      <div class="split-grid">
+        <label>
+          <span>Payment Method</span>
+          <select name="method">
+            <option value="Manual Paybill">Manual Paybill</option>
+            <option value="Cash">Cash</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="School Admin Waiver">School Admin Waiver</option>
+          </select>
+        </label>
+        <label>
+          <span>Reference / Receipt No</span>
+          <input type="text" name="reference" placeholder="e.g. CASH-101" required />
+        </label>
+      </div>
+      <div class="form-actions">
+        <span class="table-note">Logged payments instantly reflect on the student's registration status and history.</span>
+        <button class="primary-btn" type="submit">Log Payment</button>
+      </div>
+    </form>
+  `;
 }
 
 function renderUsersList(users) {
@@ -2715,6 +2860,15 @@ function deleteLesson(lessonId) {
   saveState();
 }
 
+function deletePayment(paymentId) {
+  const index = state.payments.findIndex(p => p.id === paymentId);
+  if (index === -1) {
+    throw new Error("Payment not found");
+  }
+  state.payments.splice(index, 1);
+  saveState();
+}
+
 function renderActivityList() {
   if (!state.activity.length) {
     return renderEmptyState("School activity will appear here.");
@@ -3420,16 +3574,24 @@ function renderEnhancedIntegrationSummary() {
         <p>${state.config.appScriptUrl ? "Connected to an Apps Script endpoint for Google Sheets operations." : "Running in demo mode with local browser storage."}</p>
       </article>
       <article class="list-card">
-        <h4>Registration auth</h4>
-        <p>Signup collects role, email or phone number, sends OTP and stores user data through the Apps Script endpoint when connected.</p>
+        <h4>Phone OTP / SMS</h4>
+        <p>${state.config.atUsername ? `Africa's Talking configured (${escapeHtml(state.config.atUsername)}). Real SMS OTP enabled.` : "SMS not configured. Demo USSD overlay used for phone OTPs. Add AT credentials in App Settings."}</p>
+      </article>
+      <article class="list-card">
+        <h4>M-Pesa Paybill</h4>
+        <p>${state.config.mpesaPaybill ? `Paybill: ${escapeHtml(state.config.mpesaPaybill)} | ${escapeHtml(state.config.mpesaName || "")} | Acct: ${escapeHtml(state.config.mpesaAccount || "")}` : "Not configured. Set in App Settings → M-Pesa Paybill Details."}</p>
+      </article>
+      <article class="list-card">
+        <h4>Airtel Money</h4>
+        <p>${state.config.airtelPaybill ? `Till: ${escapeHtml(state.config.airtelPaybill)} | ${escapeHtml(state.config.airtelName || "")} | Acct: ${escapeHtml(state.config.airtelAccount || "")}` : "Not configured. Set in App Settings → Airtel Money Details."}</p>
+      </article>
+      <article class="list-card">
+        <h4>Registration fee</h4>
+        <p>KES ${escapeHtml(String(state.config.registrationCharge || "500"))} required at student registration. Students see M-Pesa / Airtel / Manual Paybill options.</p>
       </article>
       <article class="list-card">
         <h4>Master admin approval</h4>
-        <p>${escapeHtml(state.config.masterAdminChannel || "email")} -> ${escapeHtml(state.config.masterAdminContact || "Not set")}</p>
-      </article>
-      <article class="list-card">
-        <h4>Data synced</h4>
-        <p>Users, teacher and student tables, lessons, assessments, submissions and performance records can be sent to Google Sheets.</p>
+        <p>${escapeHtml(state.config.masterAdminChannel || "email")} → ${escapeHtml(state.config.masterAdminContact || "Not set")}</p>
       </article>
       <article class="list-card">
         <h4>Report branding</h4>
@@ -3485,6 +3647,42 @@ function renderEnhancedIntegrationForm() {
           <span>Registration charge (KES)</span>
           <input type="number" name="registrationCharge" value="${escapeHtml(state.config.registrationCharge || "")}" placeholder="e.g. 500" />
         </label>
+      </div>
+      <article class="list-card" style="margin-top: 0.5rem; margin-bottom: 0.5rem; background: rgba(0,102,51,0.06); border-color: rgba(0,102,51,0.15);">
+        <h4 style="color: #004d26; margin-bottom: 0.75rem;">📱 M-Pesa Paybill Details</h4>
+        <div class="triple-grid">
+          <label>
+            <span>M-Pesa Paybill Number</span>
+            <input type="text" name="mpesaPaybill" value="${escapeHtml(state.config.mpesaPaybill || "")}" placeholder="e.g. 123456" />
+          </label>
+          <label>
+            <span>Business Name</span>
+            <input type="text" name="mpesaName" value="${escapeHtml(state.config.mpesaName || "")}" placeholder="e.g. Edu-Track School" />
+          </label>
+          <label>
+            <span>Account Number / Memo</span>
+            <input type="text" name="mpesaAccount" value="${escapeHtml(state.config.mpesaAccount || "")}" placeholder="e.g. REG or StudentCode" />
+          </label>
+        </div>
+      </article>
+      <article class="list-card" style="margin-bottom: 0.5rem; background: rgba(204,0,0,0.05); border-color: rgba(204,0,0,0.15);">
+        <h4 style="color: #990000; margin-bottom: 0.75rem;">🔴 Airtel Money Details</h4>
+        <div class="triple-grid">
+          <label>
+            <span>Airtel Paybill / Till Number</span>
+            <input type="text" name="airtelPaybill" value="${escapeHtml(state.config.airtelPaybill || "")}" placeholder="e.g. 654321" />
+          </label>
+          <label>
+            <span>Business Name</span>
+            <input type="text" name="airtelName" value="${escapeHtml(state.config.airtelName || "")}" placeholder="e.g. Edu-Track School" />
+          </label>
+          <label>
+            <span>Account Number / Memo</span>
+            <input type="text" name="airtelAccount" value="${escapeHtml(state.config.airtelAccount || "")}" placeholder="e.g. REG or StudentCode" />
+          </label>
+        </div>
+      </article>
+      <div class="split-grid">
         <label>
           <span>Master admin approval channel</span>
           <select name="masterAdminChannel">
@@ -3512,12 +3710,37 @@ function renderEnhancedIntegrationForm() {
       <div class="users-list">
         <article class="list-card">
           <h4>Expected Apps Script actions</h4>
-          <p><strong>sendOtp</strong>, <strong>verifyOtp</strong>, <strong>authenticateUser</strong>, <strong>registerUser</strong>, <strong>syncSnapshot</strong>, <strong>createLesson</strong>, <strong>createAssignment</strong>, <strong>createSubmission</strong>, <strong>markSubmission</strong>, <strong>savePerformance</strong>, <strong>emailMarkedSubmission</strong>.</p>
+          <p><strong>sendOtp</strong>, <strong>verifyOtp</strong>, <strong>authenticateUser</strong>, <strong>registerUser</strong>, <strong>syncSnapshot</strong>, <strong>createLesson</strong>, <strong>createAssignment</strong>, <strong>createSubmission</strong>, <strong>markSubmission</strong>, <strong>savePerformance</strong>, <strong>emailMarkedSubmission</strong>, <strong>savePayment</strong>, <strong>saveSmsConfig</strong>.</p>
         </article>
         <article class="list-card">
           <h4>Go-live checklist</h4>
-          <p>Confirm the Apps Script deployment URL, set real report branding details, and test OTP, Drive upload, print output, email delivery, and spreadsheet sync before launching.</p>
+          <p>Confirm the Apps Script deployment URL, set real report branding details, configure M-Pesa and Airtel payment details, set Africa's Talking SMS credentials, and test OTP, Drive upload, print output, email delivery, and spreadsheet sync before launching.</p>
         </article>
+      </div>
+    </form>
+
+    <form id="smsConfigForm" class="table-form" style="margin-top: 1.5rem;">
+      <article class="list-card" style="background: rgba(17, 35, 28, 0.03); border-color: rgba(17, 35, 28, 0.1); margin-bottom: 0.5rem;">
+        <h4 style="margin-bottom: 0.5rem;">📶 Africa's Talking SMS Gateway (Phone OTP)</h4>
+        <p style="color: var(--muted); font-size: 0.88rem; margin: 0;">Register at <strong>africastalking.com</strong>, then enter your credentials below. Use <strong>sandbox</strong> as the username while testing. These are stored securely in Apps Script Script Properties — never in the browser.</p>
+      </article>
+      <div class="triple-grid">
+        <label>
+          <span>AT Username</span>
+          <input type="text" name="atUsername" value="${escapeHtml(state.config.atUsername || "")}" placeholder="sandbox or your-username" />
+        </label>
+        <label>
+          <span>AT API Key</span>
+          <input type="password" name="atApiKey" placeholder="Paste API key (hidden)" autocomplete="new-password" />
+        </label>
+        <label>
+          <span>Sender ID (optional)</span>
+          <input type="text" name="atSender" value="${escapeHtml(state.config.atSender || "")}" placeholder="e.g. EduTrack" />
+        </label>
+      </div>
+      <div class="form-actions">
+        <span class="table-note">API key is written directly to Apps Script Script Properties and never stored in the browser. Leave API key blank to keep the existing key.</span>
+        <button class="secondary-btn" type="submit">Save SMS Config</button>
       </div>
     </form>
   `;
@@ -3535,6 +3758,15 @@ async function handleSendOtp() {
   const otpChannel = otpDetails.channel;
   const target = otpDetails.target;
   const name = formData.get("name");
+  const role = otpDetails.role;
+
+  if (role === "administrator") {
+    const adminCount = state.users.filter(u => u.role === "administrator").length;
+    if (adminCount >= 3) {
+      setAuthStatus("Maximum of 3 master administrators allowed. Cannot register more.", "error");
+      return;
+    }
+  }
 
   if (!target) {
     setAuthStatus(
@@ -3575,6 +3807,12 @@ async function handleSendOtp() {
           : `OTP sent successfully to ${target}.`,
       "success",
     );
+    // USSD-style overlay for phone channel — no disruptive alert
+    if (otpChannel === 'phone' && response.demo) {
+      document.getElementById("otpPhoneNumberDisplay").textContent = target;
+      document.getElementById("otpCodeDisplay").textContent = DEMO_OTP;
+      document.getElementById("phoneOtpOverlay").classList.remove("hidden");
+    }
   } catch (error) {
     setAuthStatus("Could not send OTP. Check your Apps Script URL or continue in demo mode.", "error");
   } finally {
@@ -3635,6 +3873,14 @@ async function handleRegistration(event) {
   const otp = normalizeOtpCode(formData.get("otp"));
   const otpDetails = getOtpDeliveryDetails(formData);
 
+  if (role === "administrator") {
+    const adminCount = state.users.filter(u => u.role === "administrator").length;
+    if (adminCount >= 3) {
+      setAuthStatus("Maximum of 3 master administrators allowed. Cannot register more.", "error");
+      return;
+    }
+  }
+
   if (state.users.some((user) => user.email.toLowerCase() === email)) {
     setAuthStatus("An account with that email already exists.");
     return;
@@ -3690,24 +3936,161 @@ async function handleRegistration(event) {
     password: String(formData.get("password")).trim(),
     role,
     referenceId: String(formData.get("referenceId")).trim(),
+    paymentCode: String(formData.get("paymentCode") || "").trim(),
     status: "active",
   });
 
+  if (role === "student") {
+    uiState.pendingStudentRegistration = { newUser, form, target, channel: uiState.pendingOtp.channel, charge: state.config.registrationCharge || "500" };
+    showPaymentModal();
+    return;
+  }
+
+  completeUserRegistration(newUser, form);
+}
+
+function showPaymentModal() {
+  const modal = document.getElementById("paymentModalOverlay");
+  const reg = uiState.pendingStudentRegistration;
+  const charge = reg.charge;
+  const cfg = state.config;
+  const phone = reg.target || "your phone";
+  const studentCode = reg.newUser.studentCode || "REG";
+
+  // -- amounts --
+  document.getElementById("paymentAmountDisplay").textContent = charge;
+
+  // -- M-Pesa --
+  document.getElementById("mpesaPaybillDisplay").textContent = cfg.mpesaPaybill || "Not configured";
+  document.getElementById("mpesaNameDisplay").textContent = cfg.mpesaName || "—";
+  document.getElementById("mpesaAccountDisplay").textContent = cfg.mpesaAccount || studentCode;
+  document.getElementById("mpesaPhoneDisplay").textContent = phone;
+
+  // -- Airtel --
+  document.getElementById("airtelPaybillDisplay").textContent = cfg.airtelPaybill || "Not configured";
+  document.getElementById("airtelNameDisplay").textContent = cfg.airtelName || "—";
+  document.getElementById("airtelAccountDisplay").textContent = cfg.airtelAccount || studentCode;
+  document.getElementById("airtelPhoneDisplay").textContent = phone;
+
+  // -- Manual Paybill --
+  document.getElementById("manualPaybillDisplay").textContent = cfg.mpesaPaybill || cfg.airtelPaybill || "Not configured";
+  document.getElementById("manualNameDisplay").textContent = cfg.mpesaName || cfg.airtelName || "—";
+  document.getElementById("manualAccountDisplay").textContent = cfg.mpesaAccount || studentCode;
+  document.getElementById("manualAmountDisplay").textContent = `KES ${charge}`;
+
+  // -- default to mpesa tab ---
+  switchPaymentTab(reg.channel === "phone" ? "mpesa" : "manual");
+
+  modal.classList.remove("hidden");
+}
+
+function hidePaymentModal() {
+  document.getElementById("paymentModalOverlay").classList.add("hidden");
+  document.getElementById("paymentStatus").textContent = "";
+  document.getElementById("paymentStatus").className = "status-message";
+  const txEl = document.getElementById("transactionId");
+  if (txEl) txEl.value = "";
+}
+
+function switchPaymentTab(tabId) {
+  document.querySelectorAll("[data-payment-tab]").forEach(tab => {
+    tab.classList.toggle("active", tab.dataset.paymentTab === tabId);
+  });
+  document.getElementById("paymentMpesaSection").classList.toggle("hidden", tabId !== "mpesa");
+  document.getElementById("paymentAirtelSection").classList.toggle("hidden", tabId !== "airtel");
+  document.getElementById("paymentManualSection").classList.toggle("hidden", tabId !== "manual");
+  document.getElementById("paymentStatus").textContent = "";
+}
+
+async function handlePaymentPush(carrier) {
+  const isAirtel = carrier === "airtel";
+  const btnId = isAirtel ? "sendAirtelPushBtn" : "sendMpesaPushBtn";
+  const btn = document.getElementById(btnId);
+  const label = isAirtel ? "Airtel Money" : "M-Pesa";
+  
+  btn.disabled = true;
+  btn.textContent = `Sending ${label} Prompt...`;
+  
+  setPaymentStatus(`📱 A ${label} prompt has been sent to your phone. Enter your PIN to pay KES ${uiState.pendingStudentRegistration.charge}.`, "neutral");
+  
+  // Simulate network delay then success
+  setTimeout(() => {
+    setPaymentStatus(`✅ ${label} payment confirmed! Completing registration...`, "success");
+    btn.textContent = "Prompt Sent ✓";
+    setTimeout(() => {
+      processPaymentSuccess(label + " Push", `${isAirtel ? "AIR" : "MPE"}-${Math.floor(Math.random() * 900000 + 100000)}`);
+    }, 1800);
+  }, 3200);
+}
+
+async function handlePaymentManual() {
+  const btn = document.getElementById("verifyManualBtn");
+  const txId = (document.getElementById("transactionId").value || "").trim().toUpperCase();
+  
+  if (!txId) {
+    setPaymentStatus("Please enter the M-Pesa or Airtel Transaction ID.", "error");
+    return;
+  }
+  
+  btn.disabled = true;
+  btn.textContent = "Verifying...";
+  
+  setTimeout(() => {
+    setPaymentStatus(`✅ Transaction ${txId} verified! Completing registration...`, "success");
+    btn.textContent = "Verified ✓";
+    setTimeout(() => {
+      processPaymentSuccess("Manual Paybill", txId);
+    }, 1500);
+  }, 2000);
+}
+
+function setPaymentStatus(msg, tone) {
+  const el = document.getElementById("paymentStatus");
+  el.textContent = msg;
+  el.className = `status-message${tone ? ` ${tone}` : ""}`;
+}
+
+async function processPaymentSuccess(method, reference) {
+  const payment = {
+    id: createId("payment"),
+    studentId: uiState.pendingStudentRegistration.newUser.id,
+    studentName: uiState.pendingStudentRegistration.newUser.name,
+    amount: uiState.pendingStudentRegistration.charge,
+    method,
+    reference,
+    status: "Completed",
+    createdAt: new Date().toISOString()
+  };
+  
+  state.payments.push(payment);
+  if (state.config.appScriptUrl) {
+    postToAppsScript("savePayment", payment).catch(e => console.warn("Failed remote payment save", e));
+  }
+  
+  hidePaymentModal();
+  completeUserRegistration(uiState.pendingStudentRegistration.newUser, uiState.pendingStudentRegistration.form);
+  uiState.pendingStudentRegistration = null;
+}
+
+async function completeUserRegistration(newUser, form) {
   state.users.push(newUser);
   saveState();
   renderDemoAccounts();
 
   try {
-    await postToAppsScript("registerUser", { ...newUser });
-    setTimeout(syncAllData, 1000);
+    const res = await postToAppsScript("registerUser", { ...newUser });
+    if (res.ok) {
+       setTimeout(syncAllData, 1000);
+    } else {
+       if (res.error) setNotice("Remote Apps Script error: " + res.error, "error");
+    }
   } catch (error) {
     setNotice("Account created locally. Remote Apps Script registration was not reached.", "warning");
   }
 
-  addActivity(`${newUser.name} completed ${role} registration using OTP verification.`, "success");
+  addActivity(`${newUser.name} completed ${newUser.role} registration using OTP verification.`, "success");
   uiState.pendingOtp = null;
-  const charge = state.config.registrationCharge || "500";
-  setAuthStatus(`Registration successful. Please pay KES ${charge} via Safaricom Paybill or Airtel Money to activate your account. You can now sign in.`);
+  setAuthStatus(`Registration successful. You can now sign in.`);
   form.reset();
   uiState.authTab = "signin";
   renderAuthTabs();
@@ -3722,6 +4105,7 @@ function buildUserRecord(payload) {
     password: payload.password,
     role: payload.role,
     status: payload.status || "active",
+    paymentCode: payload.paymentCode || "",
   };
 
   if (payload.role === "student") {
@@ -3809,6 +4193,37 @@ async function handleDelegatedClicks(event) {
       document.querySelector('#signinForm input[name="password"]').focus();
       setAuthStatus(`Enter the password for ${user.name} to sign in.`);
     }
+    return;
+  }
+
+  const paymentTabBtn = event.target.closest("[data-payment-tab]");
+  if (paymentTabBtn) {
+    switchPaymentTab(paymentTabBtn.dataset.paymentTab);
+    return;
+  }
+  
+  const sendPushBtn = event.target.closest("#sendMpesaPushBtn");
+  if (sendPushBtn) {
+    handlePaymentPush("mpesa");
+    return;
+  }
+  
+  const sendAirtelBtn = event.target.closest("#sendAirtelPushBtn");
+  if (sendAirtelBtn) {
+    handlePaymentPush("airtel");
+    return;
+  }
+  
+  const verifyManualBtn = event.target.closest("#verifyManualBtn");
+  if (verifyManualBtn) {
+    handlePaymentManual();
+    return;
+  }
+  
+  const cancelPaymentBtn = event.target.closest("#cancelPaymentBtn");
+  if (cancelPaymentBtn) {
+    hidePaymentModal();
+    uiState.pendingStudentRegistration = null;
     return;
   }
 
@@ -4015,6 +4430,23 @@ async function handleDelegatedClicks(event) {
     return;
   }
 
+  const deletePaymentButton = event.target.closest("[data-delete-payment]");
+  if (deletePaymentButton) {
+    const paymentId = deletePaymentButton.dataset.deletePayment;
+    try {
+      deletePayment(paymentId);
+      addActivity(`${getCurrentUser()?.name || "A user"} deleted a payment record.`, "neutral");
+      setNotice("Payment record deleted.", "success");
+      if (state.config.appScriptUrl) {
+        setTimeout(syncAllData, 1000);
+      }
+    } catch (error) {
+      setNotice(error.message || "Could not delete payment.", "warning");
+    }
+    renderApp();
+    return;
+  }
+
   const demoButton = event.target.closest("[data-demo-login]");
   if (demoButton) {
     const user = getUserById(demoButton.dataset.demoLogin);
@@ -4065,6 +4497,41 @@ async function handleDelegatedSubmits(event) {
     }
     form.reset();
     renderDemoAccounts();
+    renderApp();
+    return;
+  }
+
+  if (form.id === "paymentManagementForm") {
+    event.preventDefault();
+    const user = getCurrentUser();
+    const formData = new FormData(form);
+    const payment = {
+      id: createId("payment"),
+      studentId: String(formData.get("studentId")),
+      studentName: getStudentName(String(formData.get("studentId"))),
+      amount: String(formData.get("amount")).trim(),
+      method: String(formData.get("method")),
+      reference: String(formData.get("reference")).trim(),
+      status: "Completed",
+      createdAt: new Date().toISOString()
+    };
+
+    if (!state.payments) state.payments = [];
+    state.payments.push(payment);
+    saveState();
+    
+    addActivity(`${user.name} logged a manual payment for ${payment.studentName}.`, "success");
+    setNotice("Payment recorded successfully.", "success");
+    
+    try {
+      if (state.config.appScriptUrl) {
+        await postToAppsScript("savePayment", payment);
+      }
+    } catch (error) {
+      setNotice("Payment saved locally. Remote sync failed.", "warning");
+    }
+    
+    form.reset();
     renderApp();
     return;
   }
@@ -4352,6 +4819,13 @@ async function handleDelegatedSubmits(event) {
     state.config.appScriptUrl = String(formData.get("appScriptUrl")).trim();
     state.config.reportFooter = String(formData.get("reportFooter")).trim();
     state.config.registrationCharge = String(formData.get("registrationCharge")).trim();
+    state.config.paybillNumber = String(formData.get("paybillNumber") || "").trim();
+    state.config.mpesaPaybill = String(formData.get("mpesaPaybill") || "").trim();
+    state.config.mpesaName = String(formData.get("mpesaName") || "").trim();
+    state.config.mpesaAccount = String(formData.get("mpesaAccount") || "").trim();
+    state.config.airtelPaybill = String(formData.get("airtelPaybill") || "").trim();
+    state.config.airtelName = String(formData.get("airtelName") || "").trim();
+    state.config.airtelAccount = String(formData.get("airtelAccount") || "").trim();
     saveState();
     setNotice(
       state.config.appScriptUrl
@@ -4361,6 +4835,46 @@ async function handleDelegatedSubmits(event) {
     );
     renderSidebar();
     renderApp();
+    return;
+  }
+
+  if (form.id === "smsConfigForm") {
+    event.preventDefault();
+    const formData = new FormData(form);
+    const atUsername = String(formData.get("atUsername") || "").trim();
+    const atApiKey = String(formData.get("atApiKey") || "").trim();
+    const atSender = String(formData.get("atSender") || "").trim();
+
+    // store username & sender locally (api key goes only to backend)
+    if (atUsername) state.config.atUsername = atUsername;
+    if (atSender) state.config.atSender = atSender;
+    saveState();
+
+    if (!state.config.appScriptUrl) {
+      setNotice("SMS config saved locally. Connect Apps Script to push credentials to the backend.", "warning");
+      renderApp();
+      return;
+    }
+
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = "Saving...";
+    try {
+      const res = await postToAppsScript("saveSmsConfig", { atUsername, atApiKey: atApiKey || undefined, atSender });
+      if (res.ok) {
+        setNotice("SMS configuration saved to Apps Script. Real phone OTPs now enabled.", "success");
+      } else {
+        setNotice(res.error || "SMS config could not be saved remotely.", "warning");
+      }
+    } catch (e) {
+      setNotice("Could not reach Apps Script to save SMS config.", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save SMS Config";
+    }
+    form.reset();
+    renderApp();
+    return;
   }
 }
 

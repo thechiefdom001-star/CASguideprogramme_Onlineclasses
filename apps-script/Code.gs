@@ -1,5 +1,64 @@
 var APP_NAME = "Edu-Track";
 
+// ─── SMS CONFIG ────────────────────────────────────────────────────────────────
+// Set these in Apps Script → Project Settings → Script Properties:
+//   AT_USERNAME  → Your Africa's Talking username ("sandbox" for testing)
+//   AT_API_KEY   → Your Africa's Talking API key
+//   AT_SENDER    → Short code or sender ID (optional, leave blank for default)
+// ──────────────────────────────────────────────────────────────────────────────
+function getSmsConfig_() {
+  var props = PropertiesService.getScriptProperties().getProperties();
+  return {
+    username: props.AT_USERNAME || "",
+    apiKey:   props.AT_API_KEY  || "",
+    sender:   props.AT_SENDER   || "",
+  };
+}
+
+function saveSmsConfig_(payload) {
+  var props = PropertiesService.getScriptProperties();
+  if (payload.atUsername !== undefined) props.setProperty("AT_USERNAME", safeString_(payload.atUsername));
+  if (payload.atApiKey   !== undefined) props.setProperty("AT_API_KEY",  safeString_(payload.atApiKey));
+  if (payload.atSender   !== undefined) props.setProperty("AT_SENDER",   safeString_(payload.atSender));
+  logAudit_("saveSmsConfig", "SMS config updated.", {});
+  return { ok: true, message: "SMS configuration saved." };
+}
+
+function getPublicSmsConfig_() {
+  var sms = getSmsConfig_();
+  return {
+    ok: true,
+    configured: !!(sms.username && sms.apiKey),
+    sender: sms.sender || "",
+    username: sms.username || "",
+    // never return the API key to the frontend
+  };
+}
+
+function sendSmsViaat_(phone, message) {
+  var sms = getSmsConfig_();
+  if (!sms.username || !sms.apiKey) {
+    return { sent: false, reason: "AT credentials not configured" };
+  }
+  var url = "https://api.africastalking.com/version1/messaging";
+  var payload = "username=" + encodeURIComponent(sms.username) +
+                "&to="       + encodeURIComponent(phone) +
+                "&message=" + encodeURIComponent(message) +
+                (sms.sender ? "&from=" + encodeURIComponent(sms.sender) : "");
+  var response = UrlFetchApp.fetch(url, {
+    method: "POST",
+    headers: {
+      "apiKey": sms.apiKey,
+      "Accept": "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    payload: payload,
+    muteHttpExceptions: true,
+  });
+  var status = response.getResponseCode();
+  return { sent: status === 201 || status === 200, statusCode: status, body: response.getContentText() };
+}
+
 var SHEETS = {
   Users: [
     "id",
@@ -13,12 +72,13 @@ var SHEETS = {
     "className",
     "linkedStudentIds",
     "subjects",
+    "paymentCode",
     "createdAt",
     "updatedAt",
   ],
   Administrators: ["id", "name", "email", "phone", "status", "createdAt", "updatedAt"],
   Teachers: ["id", "name", "email", "phone", "status", "subjects", "createdAt", "updatedAt"],
-  Students: ["id", "name", "email", "phone", "status", "studentCode", "className", "createdAt", "updatedAt"],
+  Students: ["id", "name", "email", "phone", "status", "studentCode", "className", "paymentCode", "createdAt", "updatedAt"],
   Parents: ["id", "name", "email", "phone", "status", "linkedStudentIds", "createdAt", "updatedAt"],
   Lessons: ["id", "title", "course", "teacherId", "date", "time", "zoomLink", "status", "notes", "createdAt", "updatedAt"],
   Assessments: [
@@ -60,6 +120,7 @@ var SHEETS = {
     "recordedAt",
     "updatedAt",
   ],
+  Payments: ["id", "studentId", "studentName", "amount", "method", "reference", "status", "createdAt"],
   Otps: ["id", "target", "channel", "code", "name", "status", "expiresAt", "createdAt", "verifiedAt"],
   AuditLog: ["id", "action", "message", "payload", "createdAt"],
 };
@@ -111,6 +172,10 @@ function doPost(e) {
     ensureSchema_();
 
     switch (action) {
+      case "saveSmsConfig":
+        return jsonResponse(saveSmsConfig_(payload));
+      case "getSmsConfig":
+        return jsonResponse(getPublicSmsConfig_());
       case "sendOtp":
         return jsonResponse(sendOtp_(payload));
       case "verifyOtp":
@@ -131,6 +196,8 @@ function doPost(e) {
         return jsonResponse(emailMarkedSubmission_(payload));
       case "savePerformance":
         return jsonResponse(savePerformance_(payload));
+      case "savePayment":
+        return jsonResponse(savePayment_(payload));
       case "syncSnapshot":
         return jsonResponse(syncSnapshot_(payload));
       default:
@@ -170,23 +237,39 @@ function sendOtp_(payload) {
   if (channel === "email") {
     MailApp.sendEmail({
       to: target,
-      subject: APP_NAME + " OTP Verification Code",
+      subject: APP_NAME + " — OTP Verification Code",
       htmlBody:
-        "<p>Your Edu-Track OTP code is <strong>" +
-        code +
-        "</strong>.</p><p>This code expires in 10 minutes.</p>",
+        "<div style='font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:12px;'>" +
+        "<h2 style='color:#1b8f5a;margin:0 0 12px'>Edu-Track Verification</h2>" +
+        "<p>Hello " + safeString_(payload.name || "there") + ",</p>" +
+        "<p>Your one-time password is:</p>" +
+        "<div style='font-size:2rem;font-weight:700;letter-spacing:0.2em;color:#11231c;background:#f4efe6;padding:16px;border-radius:8px;text-align:center;margin:16px 0'>" + code + "</div>" +
+        "<p style='color:#5d6b60;font-size:0.85rem;'>This code expires in <strong>10 minutes</strong>. Do not share it with anyone.</p>" +
+        "<hr style='border:none;border-top:1px solid #e5e7eb;margin:16px 0'>" +
+        "<p style='color:#5d6b60;font-size:0.8rem;'>If you did not request this code, you can safely ignore this email.</p>" +
+        "</div>",
     });
-    logAudit_("sendOtp", "Email OTP sent.", otpRecord);
+    logAudit_("sendOtp", "Email OTP sent.", { target: target });
     return { ok: true, message: "OTP sent to email.", otpId: otpRecord.id };
   }
 
-  logAudit_("sendOtp", "Phone OTP generated. Connect an SMS provider for production use.", otpRecord);
+  // ── Phone / USSD OTP via Africa's Talking SMS ──────────────────────────────
+  var smsMessage = "[Edu-Track] Your OTP is: " + code + ". Valid for 10 mins. Do NOT share.";
+  var smsResult  = sendSmsViaat_(target, smsMessage);
+
+  if (smsResult.sent) {
+    logAudit_("sendOtp", "SMS OTP sent via Africa's Talking.", { target: target });
+    return { ok: true, message: "OTP sent via SMS.", otpId: otpRecord.id };
+  }
+
+  // AT not configured → return demo OTP to the app (shown in USSD-style overlay)
+  logAudit_("sendOtp", "SMS not sent — AT not configured. Returning demo OTP.", { target: target, reason: smsResult.reason || "" });
   return {
-    ok: true,
-    message: "OTP generated for phone verification. Connect an SMS provider to send it automatically.",
-    demo: true,
+    ok:    true,
+    demo:  true,
+    message: "SMS provider not configured. Demo OTP returned for testing.",
     otpId: otpRecord.id,
-    otp: code,
+    otp:   code,
   };
 }
 
@@ -297,6 +380,15 @@ function authenticateUser_(payload) {
 
 function registerUser_(payload) {
   validateRequired_(payload, ["id", "name", "role"]);
+  var role = safeString_(payload.role);
+  
+  if (role === "administrator") {
+    var existingAdmins = getSheetObjects_(getSheet_("Administrators")).filter(function(a) { return a.status !== "deleted"; });
+    if (existingAdmins.length >= 3) {
+      throw new Error("Maximum of 3 master administrators allowed. Cannot register more.");
+    }
+  }
+  
   var now = new Date().toISOString();
   var userRecord = {
     id: safeString_(payload.id),
@@ -503,6 +595,24 @@ function savePerformance_(payload) {
   return { ok: true, performanceId: performance.id };
 }
 
+function savePayment_(payload) {
+  validateRequired_(payload, ["id", "studentId", "amount"]);
+  var payment = {
+    id: safeString_(payload.id),
+    studentId: safeString_(payload.studentId),
+    studentName: safeString_(payload.studentName),
+    amount: safeString_(payload.amount),
+    method: safeString_(payload.method),
+    reference: safeString_(payload.reference),
+    status: safeString_(payload.status || "Completed"),
+    createdAt: safeString_(payload.createdAt || new Date().toISOString())
+  };
+  
+  upsertRecord_("Payments", payment);
+  logAudit_("savePayment", "Payment saved.", payment);
+  return { ok: true, paymentId: payment.id };
+}
+
 function syncSnapshot_(payload) {
   replaceSheetData_("Users", (payload.users || []).map(function(user) {
     return {
@@ -564,6 +674,19 @@ function syncSnapshot_(payload) {
   replaceSheetData_("Performance", (payload.performance || []).map(function(item) {
     item.updatedAt = new Date().toISOString();
     return item;
+  }));
+
+  replaceSheetData_("Payments", (payload.payments || []).map(function(item) {
+    return {
+      id: safeString_(item.id),
+      studentId: safeString_(item.studentId),
+      studentName: safeString_(item.studentName),
+      amount: safeString_(item.amount),
+      method: safeString_(item.method),
+      reference: safeString_(item.reference),
+      status: safeString_(item.status),
+      createdAt: safeString_(item.createdAt)
+    };
   }));
 
   syncRoleSheetsFromUsers_();
