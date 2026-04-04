@@ -239,6 +239,7 @@ const uiState = {
     questions: [],
   },
   pendingStudentRegistration: null,
+  isMasterAdminAuthenticated: false,
 };
 
 const navByRole = {
@@ -963,6 +964,11 @@ function renderDemoAccounts() {
       </div>
     </section>
   `;
+
+  const infoEl = document.getElementById("authSchoolInfo");
+  if (infoEl) {
+    infoEl.innerHTML = renderSchoolInfoSection();
+  }
 }
 
 function showAuth() {
@@ -1082,6 +1088,24 @@ function renderApp() {
 }
 
 function getViewConfig(user, section) {
+  if (user.role === 'administrator' && (section === 'appsettings' || section === 'integrations') && !uiState.isMasterAdminAuthenticated) {
+    return {
+      pageTitle: "Master Administrator Access",
+      heroTitle: "This area is restricted to the system owner.",
+      heroDescription: "Authentication is required to access core configuration. Use the embedded master credentials.",
+      heroActions: [
+        { label: "Return Dashboard", section: "dashboard", variant: "secondary-btn" }
+      ],
+      stats: [],
+      primaryTitle: "Master Admin Login",
+      primaryBody: renderMasterAdminAuthPrompt(),
+      secondaryTitle: "Notice",
+      secondaryBody: "<p>If you don't have the master password, please contact the developer or school principal.</p>",
+      detailTitle: "Login Instructions",
+      detailBody: "<p>App Settings contains sensitive integration keys and payment configurations. Authenticate to proceed.</p>"
+    };
+  }
+
   switch (user.role) {
     case "administrator":
       return getAdministratorView(section);
@@ -1093,6 +1117,43 @@ function getViewConfig(user, section) {
       return getParentView(user, section);
     default:
       return getAdministratorView("dashboard");
+  }
+}
+
+function renderMasterAdminAuthPrompt() {
+  return `
+    <form id="masterAdminLoginForm" class="panel-form">
+      <div class="grid-2">
+        <label>
+          <span>Username</span>
+          <input type="text" name="username" placeholder="admin" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" name="password" placeholder="••••••••" required />
+        </label>
+      </div>
+      <button type="submit" class="primary-btn">Unlock Settings</button>
+      <div id="masterAdminAuthStatus"></div>
+    </form>
+  `;
+}
+
+function handleMasterAdminLogin(event) {
+  event.preventDefault();
+  const form = event.target;
+  const formData = new FormData(form);
+  const u = formData.get("username");
+  const p = formData.get("password");
+  const status = document.getElementById("masterAdminAuthStatus");
+
+  if (u === "admin" && p === "admin047") {
+    uiState.isMasterAdminAuthenticated = true;
+    setNotice("Master administrator unlocked.", "success");
+    addActivity("The master admin section was unlocked via embedded login.", "success");
+    renderApp();
+  } else {
+    status.innerHTML = `<p class="inline-notice error" style="margin-top:1rem;">Invalid master credentials. Access denied.</p>`;
   }
 }
 
@@ -1237,6 +1298,50 @@ function getAdministratorView(section) {
     detailTitle: "Quick Registration",
     detailBody: renderAdminRegistrationForm(),
   };
+}
+
+function renderSchoolInfoSection() {
+  const cfg = state.config;
+  const logo = cfg.schoolLogoUrl ? `<img src="${cfg.schoolLogoUrl}" alt="School Logo" style="max-height: 80px; margin-bottom: 1rem; border-radius: 12px; border: 1px solid var(--line);" />` : '';
+  const mpesa = cfg.mpesaPaybill ? `<strong>M-Pesa:</strong> Paybill ${cfg.mpesaPaybill} (A/C: ${cfg.mpesaAccount || 'REG'})` : '<em>M-Pesa not set</em>';
+  const airtel = cfg.airtelPaybill ? `<strong>Airtel:</strong> Till ${cfg.airtelPaybill} (A/C: ${cfg.airtelAccount || 'REG'})` : '<em>Airtel not set</em>';
+
+  return `
+    <div class="school-info-card" style="background: var(--surface); padding: 1.5rem; border-radius: 20px; border: 1px solid var(--line); margin-bottom: 2rem;">
+      <div style="display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap;">
+        ${logo}
+        <div style="flex: 1; min-width: 260px;">
+          <h2 style="margin: 0 0 0.5rem 0;">${escapeHtml(cfg.schoolName)} Information</h2>
+          <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
+            <p style="margin: 0; color: var(--muted); font-size: 0.9rem;">Official contact and payment configuration dashboard.</p>
+            <span class="badge ${cfg.appScriptUrl ? 'mint' : 'sunrise'}" style="font-size: 0.7rem; padding: 0.2rem 0.6rem;">
+              ${cfg.appScriptUrl ? 'Database Connected' : 'Local Mode'}
+            </span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+             <div class="mini-card" style="padding: 1rem; background: var(--bg-accent); border-radius: 14px;">
+               <span class="badge mint" style="margin-bottom:0.5rem; display:inline-block;">Payment Details</span>
+               <p style="font-size: 0.85rem; margin: 0;">${mpesa}</p>
+               <p style="font-size: 0.85rem; margin: 0.35rem 0 0;">${airtel}</p>
+             </div>
+             <div class="mini-card" style="padding: 1rem; background: var(--card-orchid); border-radius: 14px;">
+               <span class="badge orchid" style="margin-bottom:0.5rem; display:inline-block;">School Contact</span>
+               <p style="font-size: 0.85rem; margin: 0; white-space: pre-line;">${escapeHtml(cfg.organizationAddress)}</p>
+             </div>
+          </div>
+        </div>
+      </div>
+      ${cfg.principalSignature ? `
+        <div style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; align-items: center; gap: 1rem;">
+          <div style="text-align: right;">
+            <p style="margin: 0; font-size: 0.8rem; font-weight: 600;">Office of the Principal</p>
+            <p style="margin: 0; font-size: 0.75rem; color: var(--muted);">Certified Digital Copy</p>
+          </div>
+          <img src="${cfg.principalSignature}" style="max-height: 50px; opacity: 0.8;" />
+        </div>
+      ` : ''}
+    </div>
+  `;
 }
 
 function getTeacherView(user, section) {
@@ -1446,7 +1551,7 @@ function getStudentView(user, section) {
     stats,
     primaryTitle: "Upcoming Lessons",
     primaryAction: { label: "Join Lessons", section: "lessons" },
-    primaryBody: renderLessonsList(lessons),
+    primaryBody: renderSchoolInfoSection() + renderLessonsList(lessons),
     secondaryTitle: "Assignments",
     secondaryBody: renderAssignmentsForStudent(assignments, submissions),
     detailTitle: "Recent Results",
@@ -1527,7 +1632,7 @@ function getParentView(user, section) {
     stats,
     primaryTitle: "Student Summary",
     primaryAction: { label: "View Performance", section: "performance" },
-    primaryBody: renderStudentSummaryCards(linkedStudents),
+    primaryBody: renderSchoolInfoSection() + renderStudentSummaryCards(linkedStudents),
     secondaryTitle: "Performance Results",
     secondaryBody: renderPerformanceList(performance),
     detailTitle: "Marked Work",
@@ -4471,6 +4576,11 @@ async function handleDelegatedClicks(event) {
 
 async function handleDelegatedSubmits(event) {
   const form = event.target;
+
+  if (form.id === "masterAdminLoginForm") {
+    handleMasterAdminLogin(event);
+    return;
+  }
 
   if (form.id === "adminUserForm") {
     event.preventDefault();
