@@ -4939,10 +4939,13 @@ async function handleDelegatedSubmits(event) {
     saveState();
     setNotice(
       state.config.appScriptUrl
-        ? "Apps Script integration saved. You can now sync data to Google Sheets."
+        ? "Apps Script integration saved. Syncing configurations to the sheet..."
         : "Integration cleared. The app will keep using local demo storage.",
       "success",
     );
+    if (state.config.appScriptUrl) {
+       syncAllData();
+    }
     renderSidebar();
     renderApp();
     return;
@@ -5036,16 +5039,30 @@ async function syncAllData() {
       syncedAt: new Date().toISOString(),
     };
 
+    // First sync the data snapshot
     const response = await postToAppsScript("syncSnapshot", snapshot);
+    
+    // Then sync the application configuration (Bidirectional)
+    const configRes = await postToAppsScript("syncAppConfig", { config: state.config });
+    if (configRes.ok && configRes.config) {
+       // Merge remote config into local, keeping appScriptUrl if it exists locally
+       const remote = configRes.config;
+       Object.keys(remote).forEach(key => {
+          if (remote[key] !== undefined && remote[key] !== "" && key !== 'appScriptUrl') {
+             state.config[key] = remote[key];
+          }
+       });
+    }
+
     state.config.lastSyncedAt = new Date().toISOString();
     saveState();
     setNotice(
       response.demo
         ? "Demo mode is active. Data remains in local browser storage until you add an Apps Script URL."
-        : "School data synced successfully.",
+        : "School data and configurations synced successfully.",
       "success",
     );
-    addActivity("A manual school data sync was triggered from the dashboard.", "success");
+    addActivity("A full system sync (Data + Config) was triggered from the dashboard.", "success");
   } catch (error) {
     setNotice("Sync failed. Check the Apps Script deployment URL and permissions.", "warning");
   } finally {

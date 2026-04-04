@@ -122,6 +122,7 @@ var SHEETS = {
   ],
   Payments: ["id", "studentId", "studentName", "amount", "method", "reference", "status", "createdAt"],
   Otps: ["id", "target", "channel", "code", "name", "status", "expiresAt", "createdAt", "verifiedAt"],
+  AppConfig: ["key", "value", "description", "updatedAt"],
   AuditLog: ["id", "action", "message", "payload", "createdAt"],
 };
 
@@ -200,6 +201,8 @@ function doPost(e) {
         return jsonResponse(savePayment_(payload));
       case "syncSnapshot":
         return jsonResponse(syncSnapshot_(payload));
+      case "syncAppConfig":
+        return jsonResponse(syncAppConfig_(payload));
       default:
         return jsonResponse({ ok: false, error: "Unsupported action: " + action });
     }
@@ -340,6 +343,54 @@ function verifyOtp_(payload) {
   });
   logAudit_("verifyOtp", "OTP verified successfully.", { target: target, channel: channel });
   return { ok: true, message: "OTP verified." };
+}
+
+function syncAppConfig_(payload) {
+  var configItems = payload.config || {};
+  var timestamp = new Date().toISOString();
+  var sheetName = "AppConfig";
+  var sheet = ensureSheet_(sheetName, SHEETS[sheetName]);
+
+  // Push new config items from client
+  Object.keys(configItems).forEach(function(key) {
+    if (key === "lastSyncedAt" || key === "appScriptUrl") return; // Skip temporary app-state keys
+    
+    var value = configItems[key];
+    var existingRow = -1;
+    var lastRow = sheet.getLastRow();
+    if (lastRow >= 2) {
+      var data = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for(var i = 0; i < data.length; i++) {
+        if (data[i][0] === key) {
+          existingRow = i + 2;
+          break;
+        }
+      }
+    }
+
+    var rowValues = [key, (typeof value === 'object' && value !== null) ? JSON.stringify(value) : String(value), "", timestamp];
+    if (existingRow !== -1) {
+      sheet.getRange(existingRow, 1, 1, 4).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+  });
+
+  // Fetch latest config from sheet to return
+  var latestConfig = {};
+  var records = getSheetObjects_(sheet);
+  records.forEach(function(row) {
+    var key = row.key;
+    var val = row.value;
+    if (val && (val.startsWith("{") || val.startsWith("["))) {
+       try {
+         val = JSON.parse(val);
+       } catch(e) {}
+    }
+    latestConfig[key] = val;
+  });
+
+  return { ok: true, config: latestConfig };
 }
 
 function authenticateUser_(payload) {
