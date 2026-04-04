@@ -230,6 +230,7 @@ const uiState = {
   notice: "",
   noticeTone: "neutral",
   authStatusTone: "neutral",
+  publicConfigError: "",
   sendingOtp: false,
   syncingData: false,
   publishingAssignment: false,
@@ -339,14 +340,57 @@ function refreshVisibleUi() {
   }
 }
 
+function mergeRemoteConfig(remoteConfig) {
+  if (!remoteConfig || typeof remoteConfig !== "object") {
+    return;
+  }
+
+  Object.keys(remoteConfig).forEach((key) => {
+    if (remoteConfig[key] !== undefined && remoteConfig[key] !== "" && key !== "appScriptUrl") {
+      state.config[key] = remoteConfig[key];
+    }
+  });
+}
+
+async function syncRemoteConfig(options = {}) {
+  const pullOnly = options.pullOnly === true;
+  const configSource = options.config || state.config;
+  const configRes = await postToAppsScript("syncAppConfig", { config: configSource, pullOnly });
+
+  if (!configRes.ok) {
+    throw new Error(configRes.error || "Settings sync failed.");
+  }
+
+  if (configRes.config) {
+    mergeRemoteConfig(configRes.config);
+  }
+
+  uiState.publicConfigError = "";
+  state.config.lastSyncedAt = new Date().toISOString();
+  saveState();
+
+  if (options.refresh !== false) {
+    refreshVisibleUi();
+  }
+
+  return configRes;
+}
+
 function startStartupConfigSync() {
   if (!state.config.appScriptUrl || startupSyncPromise) {
     return startupSyncPromise;
   }
 
-  startupSyncPromise = syncAllData({ pullOnly: true, silent: true }).finally(() => {
-    startupSyncPromise = null;
-  });
+  startupSyncPromise = syncRemoteConfig({ pullOnly: true, silent: true })
+    .catch((error) => {
+      uiState.publicConfigError = "Live school settings could not be loaded from Apps Script.";
+      refreshVisibleUi();
+      console.warn("Could not load public school settings on startup.", error);
+      return null;
+    })
+    .finally(() => {
+      startupSyncPromise = null;
+    });
   return startupSyncPromise;
 }
 
@@ -356,12 +400,31 @@ async function waitForStartupConfigSync() {
   }
 }
 
+async function ensurePublicConfigReady() {
+  if (!state.config.appScriptUrl) {
+    return { ok: true, demo: true };
+  }
+
+  if (startupSyncPromise) {
+    return waitForStartupConfigSync();
+  }
+
+  if (!state.config.lastSyncedAt) {
+    return syncRemoteConfig({ pullOnly: true, silent: true });
+  }
+
+  return { ok: true };
+}
+
 function bindStaticEvents() {
   document.querySelectorAll("[data-auth-tab]").forEach((tab) => {
     tab.addEventListener("click", () => {
       uiState.authTab = tab.dataset.authTab;
       renderAuthTabs();
       setAuthStatus("");
+      if (tab.dataset.authTab === "register" && state.config.appScriptUrl && !state.config.lastSyncedAt) {
+        startStartupConfigSync();
+      }
     });
   });
 
@@ -1047,6 +1110,9 @@ function showAuth() {
   elements.appShell.classList.add("hidden");
   renderDemoAccounts();
   updateRegistrationPaymentInfo();
+  if (state.config.appScriptUrl && !state.config.lastSyncedAt) {
+    startStartupConfigSync();
+  }
   setAuthStatus("");
 }
 
@@ -1375,6 +1441,13 @@ function getAdministratorView(section) {
 function renderSchoolInfoSection() {
   const cfg = state.config;
   const logo = cfg.schoolLogoUrl ? `<img src="${cfg.schoolLogoUrl}" alt="School Logo" style="max-height: 80px; margin-bottom: 1rem; border-radius: 12px; border: 1px solid var(--line);" />` : '';
+  const configWarning = uiState.publicConfigError
+    ? `
+      <div style="margin: 0 0 1rem 0; padding: 0.9rem 1rem; border-radius: 14px; background: rgba(204, 0, 0, 0.08); border: 1px solid rgba(204, 0, 0, 0.16); color: #7f1d1d; font-size: 0.9rem;">
+        ${escapeHtml(uiState.publicConfigError)}
+      </div>
+    `
+    : "";
   const paymentDetails = `
     ${renderPaymentInfoCard({
       title: "M-Pesa",
@@ -1402,6 +1475,7 @@ function renderSchoolInfoSection() {
         ${logo}
         <div style="flex: 1; min-width: 260px;">
           <h2 style="margin: 0 0 0.5rem 0;">${escapeHtml(cfg.schoolName)} Information</h2>
+          ${configWarning}
           <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem;">
             <p style="margin: 0; color: var(--muted); font-size: 0.9rem;">Official contact and payment configuration dashboard.</p>
             <span class="badge ${cfg.appScriptUrl ? 'mint' : 'sunrise'}" style="font-size: 0.7rem; padding: 0.2rem 0.6rem;">
@@ -3951,9 +4025,13 @@ function renderEmptyState(message) {
 
 async function handleSendOtp() {
   const form = document.getElementById("registerForm");
-  if (startupSyncPromise) {
+  if (state.config.appScriptUrl) {
     setAuthStatus("Loading the latest school settings...", "neutral");
-    await waitForStartupConfigSync();
+    try {
+      await ensurePublicConfigReady();
+    } catch (error) {
+      console.warn("Could not pre-load school settings before OTP.", error);
+    }
   }
   const formData = new FormData(form);
   const sendOtpButton = document.getElementById("sendOtpBtn");
@@ -4146,16 +4224,25 @@ async function handleRegistration(event) {
 
   if (role === "student") {
     uiState.pendingStudentRegistration = { newUser, form, target, channel: uiState.pendingOtp.channel, charge: state.config.registrationCharge || "500" };
-    showPaymentModal();
+    await showPaymentModal();
     return;
   }
 
   completeUserRegistration(newUser, form);
 }
 
-function showPaymentModal() {
+async function showPaymentModal() {
+  if (state.config.appScriptUrl) {
+    try {
+      await ensurePublicConfigReady();
+    } catch (error) {
+      console.warn("Could not refresh school settings before showing payment details.", error);
+    }
+  }
+
   const modal = document.getElementById("paymentModalOverlay");
   const reg = uiState.pendingStudentRegistration;
+  reg.charge = state.config.registrationCharge || reg.charge || "500";
   const charge = reg.charge;
   const cfg = state.config;
   const phone = reg.target || "your phone";
@@ -5136,14 +5223,65 @@ async function postToAppsScript(action, payload) {
   }
 }
 
+function applyRemoteSnapshot(response) {
+  if (!response || response.demo || !response.ok) {
+    return;
+  }
+
+  if (response.users) state.users = response.users;
+  if (response.lessons) state.lessons = response.lessons;
+  if (response.assignments) state.assignments = response.assignments;
+  if (response.submissions) state.submissions = response.submissions;
+  if (response.performance) state.performance = response.performance;
+  if (response.payments) state.payments = response.payments;
+
+  state.users.forEach((user) => {
+    if (typeof user.linkedStudentIds === "string") {
+      try {
+        user.linkedStudentIds = JSON.parse(user.linkedStudentIds || "[]");
+      } catch (error) {
+        user.linkedStudentIds = [];
+      }
+    }
+    if (typeof user.subjects === "string") {
+      try {
+        user.subjects = JSON.parse(user.subjects || "[]");
+      } catch (error) {
+        user.subjects = [];
+      }
+    }
+  });
+
+  state.assignments.forEach((assignment) => {
+    if (typeof assignment.onlineQuestions === "string") {
+      try {
+        assignment.onlineQuestions = JSON.parse(assignment.onlineQuestions || "[]");
+      } catch (error) {
+        assignment.onlineQuestions = [];
+      }
+    }
+  });
+
+  state.submissions.forEach((submission) => {
+    if (typeof submission.answerMap === "string") {
+      try {
+        submission.answerMap = JSON.parse(submission.answerMap || "[]");
+      } catch (error) {
+        submission.answerMap = [];
+      }
+    }
+  });
+}
+
 async function syncAllData(options = {}) {
   const pullOnly = options.pullOnly === true;
   const silent = options.silent === true;
-  
+
   if (!silent) {
     uiState.syncingData = true;
     renderApp();
   }
+
   try {
     const snapshot = {
       users: state.users.map(sanitizeUserForRemote),
@@ -5154,64 +5292,48 @@ async function syncAllData(options = {}) {
       syncedAt: new Date().toISOString(),
     };
 
-    // First sync the data snapshot
-    const response = pullOnly 
-      ? await postToAppsScript("syncSnapshot", { pullOnly: true }) // Request a pull-only snapshot
-      : await postToAppsScript("syncSnapshot", snapshot);
-    
-    if (!response.demo && response.ok) {
-      // Adopt master data from server to replace any local test/seed data
-      if (response.users) state.users = response.users;
-      if (response.lessons) state.lessons = response.lessons;
-      if (response.assignments) state.assignments = response.assignments;
-      if (response.submissions) state.submissions = response.submissions;
-      if (response.performance) state.performance = response.performance;
-      if (response.payments) state.payments = response.payments;
+    let response = { ok: true, demo: !state.config.appScriptUrl };
+    let snapshotError = null;
+    let configError = null;
 
-      // Ensure JSON array fields from the sheet are parsed back into JS objects
-      state.users.forEach(u => {
-        if (typeof u.linkedStudentIds === 'string') {
-          try { u.linkedStudentIds = JSON.parse(u.linkedStudentIds || '[]'); } catch(e) { u.linkedStudentIds = []; }
-        }
-        if (typeof u.subjects === 'string') {
-          try { u.subjects = JSON.parse(u.subjects || '[]'); } catch(e) { u.subjects = []; }
-        }
-      });
-      state.assignments.forEach(a => {
-        if (typeof a.onlineQuestions === 'string') {
-          try { a.onlineQuestions = JSON.parse(a.onlineQuestions || '[]'); } catch(e) { a.onlineQuestions = []; }
-        }
-      });
-      state.submissions.forEach(s => {
-        if (typeof s.answerMap === 'string') {
-          try { s.answerMap = JSON.parse(s.answerMap || '[]'); } catch(e) { s.answerMap = []; }
-        }
-      });
+    try {
+      response = pullOnly
+        ? await postToAppsScript("syncSnapshot", { pullOnly: true })
+        : await postToAppsScript("syncSnapshot", snapshot);
+
+      if (!response.ok) {
+        throw new Error(response.error || "Snapshot sync failed.");
+      }
+
+      applyRemoteSnapshot(response);
+    } catch (error) {
+      snapshotError = error;
     }
 
-    // Then sync the application configuration (Bidirectional)
-    const configRes = await postToAppsScript("syncAppConfig", { config: state.config, pullOnly: pullOnly });
-    if (configRes.ok && configRes.config) {
-       // Merge remote config into local, keeping appScriptUrl if it exists locally
-       const remote = configRes.config;
-       Object.keys(remote).forEach(key => {
-          if (remote[key] !== undefined && remote[key] !== "" && key !== 'appScriptUrl') {
-             state.config[key] = remote[key];
-          }
-       });
+    try {
+      await syncRemoteConfig({ pullOnly, silent: true, config: state.config });
+    } catch (error) {
+      configError = error;
     }
 
-    state.config.lastSyncedAt = new Date().toISOString();
-    saveState();
-    
+    if (snapshotError && configError) {
+      throw snapshotError;
+    }
+
     if (!silent) {
-      setNotice(
-        response.demo
-          ? "Demo mode is active. Data remains in local browser storage until you add an Apps Script URL."
-          : "Master data and configurations pulled successfully.",
-        "success",
-      );
-      addActivity("A full system master sync was completed. Local data merged with server.", "success");
+      if (snapshotError && !configError) {
+        setNotice("School settings loaded, but the master data snapshot could not be refreshed.", "warning");
+      } else if (!snapshotError && configError) {
+        setNotice("Master data synced, but school settings could not be refreshed from the sheet.", "warning");
+      } else {
+        setNotice(
+          response.demo
+            ? "Demo mode is active. Data remains in local browser storage until you add an Apps Script URL."
+            : "Master data and configurations pulled successfully.",
+          "success",
+        );
+        addActivity("A full system master sync was completed. Local data merged with server.", "success");
+      }
     }
   } catch (error) {
     if (!silent) {

@@ -402,13 +402,7 @@ function syncAppConfig_(payload) {
   var records = getSheetObjects_(sheet);
   records.forEach(function(row) {
     var key = row.key;
-    var val = row.value;
-    if (val && (val.startsWith("{") || val.startsWith("["))) {
-       try {
-         val = JSON.parse(val);
-       } catch(e) {}
-    }
-    latestConfig[key] = val;
+    latestConfig[key] = parseConfigValue_(row.value);
   });
 
   return { ok: true, config: latestConfig };
@@ -1070,6 +1064,31 @@ function stringifyArray_(value) {
   }
 
   return safeString_(value);
+}
+
+function parseConfigValue_(value) {
+  if (value === null || value === undefined) {
+    return "";
+  }
+
+  if (typeof value !== "string") {
+    return value;
+  }
+
+  var trimmed = value.trim();
+  if (!trimmed) {
+    return "";
+  }
+
+  if (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[") {
+    try {
+      return JSON.parse(trimmed);
+    } catch (error) {
+      return trimmed;
+    }
+  }
+
+  return trimmed;
 }
 
 function parseJsonArray_(value) {
