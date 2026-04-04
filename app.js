@@ -5042,6 +5042,36 @@ async function syncAllData() {
     // First sync the data snapshot
     const response = await postToAppsScript("syncSnapshot", snapshot);
     
+    if (!response.demo && response.ok) {
+      // Adopt master data from server to replace any local test/seed data
+      if (response.users) state.users = response.users;
+      if (response.lessons) state.lessons = response.lessons;
+      if (response.assignments) state.assignments = response.assignments;
+      if (response.submissions) state.submissions = response.submissions;
+      if (response.performance) state.performance = response.performance;
+      if (response.payments) state.payments = response.payments;
+
+      // Ensure JSON array fields from the sheet are parsed back into JS objects
+      state.users.forEach(u => {
+        if (typeof u.linkedStudentIds === 'string') {
+          try { u.linkedStudentIds = JSON.parse(u.linkedStudentIds || '[]'); } catch(e) { u.linkedStudentIds = []; }
+        }
+        if (typeof u.subjects === 'string') {
+          try { u.subjects = JSON.parse(u.subjects || '[]'); } catch(e) { u.subjects = []; }
+        }
+      });
+      state.assignments.forEach(a => {
+        if (typeof a.onlineQuestions === 'string') {
+          try { a.onlineQuestions = JSON.parse(a.onlineQuestions || '[]'); } catch(e) { a.onlineQuestions = []; }
+        }
+      });
+      state.submissions.forEach(s => {
+        if (typeof s.answerMap === 'string') {
+          try { s.answerMap = JSON.parse(s.answerMap || '[]'); } catch(e) { s.answerMap = []; }
+        }
+      });
+    }
+
     // Then sync the application configuration (Bidirectional)
     const configRes = await postToAppsScript("syncAppConfig", { config: state.config });
     if (configRes.ok && configRes.config) {
@@ -5059,10 +5089,10 @@ async function syncAllData() {
     setNotice(
       response.demo
         ? "Demo mode is active. Data remains in local browser storage until you add an Apps Script URL."
-        : "School data and configurations synced successfully.",
+        : "Master data and configurations pulled successfully.",
       "success",
     );
-    addActivity("A full system sync (Data + Config) was triggered from the dashboard.", "success");
+    addActivity("A full system master sync was completed. Local data merged with server.", "success");
   } catch (error) {
     setNotice("Sync failed. Check the Apps Script deployment URL and permissions.", "warning");
   } finally {

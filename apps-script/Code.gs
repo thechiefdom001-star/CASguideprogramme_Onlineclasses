@@ -665,84 +665,93 @@ function savePayment_(payload) {
 }
 
 function syncSnapshot_(payload) {
-  replaceSheetData_("Users", (payload.users || []).map(function(user) {
-    return {
-      id: safeString_(user.id),
-      name: safeString_(user.name),
-      email: safeString_(user.email).toLowerCase(),
-      phone: safeString_(user.phone),
-      password: safeString_(user.password),
-      role: safeString_(user.role),
-      status: safeString_(user.status),
-      studentCode: safeString_(user.studentCode),
-      className: safeString_(user.className),
-      linkedStudentIds: stringifyArray_(user.linkedStudentIds),
-      subjects: stringifyArray_(user.subjects),
-      createdAt: safeString_(user.createdAt),
-      updatedAt: new Date().toISOString(),
-    };
-  }));
+  // 1. Merge incoming payload into the sheets (Upsert by ID)
+  if (payload.users) {
+    payload.users.forEach(function(u) {
+       upsertRecord_("Users", {
+         id: safeString_(u.id),
+         name: safeString_(u.name),
+         email: safeString_(u.email).toLowerCase(),
+         phone: safeString_(u.phone),
+         password: safeString_(u.password),
+         role: safeString_(u.role),
+         status: safeString_(u.status),
+         studentCode: safeString_(u.studentCode),
+         className: safeString_(u.className),
+         linkedStudentIds: stringifyArray_(u.linkedStudentIds),
+         subjects: stringifyArray_(u.subjects),
+         paymentCode: safeString_(u.paymentCode),
+         createdAt: safeString_(u.createdAt),
+         updatedAt: new Date().toISOString(),
+       });
+    });
+  }
 
-  replaceSheetData_("Lessons", (payload.lessons || []).map(function(lesson) {
-    lesson.updatedAt = new Date().toISOString();
-    return lesson;
-  }));
+  if (payload.lessons) {
+    payload.lessons.forEach(function(item) { upsertRecord_("Lessons", item); });
+  }
 
-  replaceSheetData_("Assessments", (payload.assignments || []).map(function(item) {
-    return {
-      id: safeString_(item.id),
-      title: safeString_(item.title),
-      course: safeString_(item.course),
-      teacherId: safeString_(item.teacherId),
-      dueDate: safeString_(item.dueDate),
-      instructions: safeString_(item.instructions),
-      assessmentMode: safeString_(item.assessmentMode),
-      pdfUrl: safeString_(item.pdfUrl),
-      onlineQuestions: stringifyArray_(item.onlineQuestions),
-      totalPoints: safeString_(item.totalPoints),
-      createdAt: safeString_(item.createdAt),
-      updatedAt: new Date().toISOString(),
-    };
-  }));
+  if (payload.assignments) {
+    payload.assignments.forEach(function(item) {
+       upsertRecord_("Assessments", {
+          id: safeString_(item.id),
+          title: safeString_(item.title),
+          course: safeString_(item.course),
+          teacherId: safeString_(item.teacherId),
+          dueDate: safeString_(item.dueDate),
+          instructions: safeString_(item.instructions),
+          assessmentMode: safeString_(item.assessmentMode),
+          pdfUrl: safeString_(item.pdfUrl),
+          onlineQuestions: stringifyArray_(item.onlineQuestions),
+          totalPoints: safeString_(item.totalPoints),
+          createdAt: safeString_(item.createdAt),
+          updatedAt: new Date().toISOString(),
+       });
+    });
+  }
 
-  replaceSheetData_("Submissions", (payload.submissions || []).map(function(item) {
-    return {
-      id: safeString_(item.id),
-      assignmentId: safeString_(item.assignmentId),
-      studentId: safeString_(item.studentId),
-      answer: safeString_(item.answer),
-      answerMap: stringifyArray_(item.answerMap),
-      attachmentUrl: safeString_(item.attachmentUrl),
-      attachmentName: safeString_(item.attachmentName),
-      submittedAt: safeString_(item.submittedAt),
-      status: safeString_(item.status),
-      score: safeString_(item.score),
-      feedback: safeString_(item.feedback),
-      updatedAt: new Date().toISOString(),
-    };
-  }));
+  if (payload.submissions) {
+    payload.submissions.forEach(function(item) {
+      upsertRecord_("Submissions", {
+        id: safeString_(item.id),
+        assignmentId: safeString_(item.assignmentId),
+        studentId: safeString_(item.studentId),
+        answer: safeString_(item.answer),
+        answerMap: stringifyArray_(item.answerMap),
+        attachmentUrl: safeString_(item.attachmentUrl),
+        attachmentName: safeString_(item.attachmentName),
+        submittedAt: safeString_(item.submittedAt),
+        status: safeString_(item.status),
+        score: safeString_(item.score),
+        feedback: safeString_(item.feedback),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  }
 
-  replaceSheetData_("Performance", (payload.performance || []).map(function(item) {
-    item.updatedAt = new Date().toISOString();
-    return item;
-  }));
+  if (payload.performance) {
+    payload.performance.forEach(function(item) { upsertRecord_("Performance", item); });
+  }
 
-  replaceSheetData_("Payments", (payload.payments || []).map(function(item) {
-    return {
-      id: safeString_(item.id),
-      studentId: safeString_(item.studentId),
-      studentName: safeString_(item.studentName),
-      amount: safeString_(item.amount),
-      method: safeString_(item.method),
-      reference: safeString_(item.reference),
-      status: safeString_(item.status),
-      createdAt: safeString_(item.createdAt)
-    };
-  }));
+  if (payload.payments) {
+    payload.payments.forEach(function(item) { upsertRecord_("Payments", item); });
+  }
 
   syncRoleSheetsFromUsers_();
-  logAudit_("syncSnapshot", "Snapshot sync completed.", { syncedAt: payload.syncedAt });
-  return { ok: true, message: "Snapshot synced." };
+
+  // 2. Return the COMPLETE set of data from the sheets (Master pull)
+  logAudit_("syncSnapshot", "Snapshot sync and merge completed.", { syncedAt: payload.syncedAt });
+  
+  return {
+    ok: true,
+    message: "Snapshot merged with master data.",
+    users: getSheetObjects_(getSheet_("Users")),
+    lessons: getSheetObjects_(getSheet_("Lessons")),
+    assignments: getSheetObjects_(getSheet_("Assessments")),
+    submissions: getSheetObjects_(getSheet_("Submissions")),
+    performance: getSheetObjects_(getSheet_("Performance")),
+    payments: getSheetObjects_(getSheet_("Payments")),
+  };
 }
 
 function syncRoleSheetsFromUsers_() {
