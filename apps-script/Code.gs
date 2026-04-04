@@ -345,36 +345,57 @@ function verifyOtp_(payload) {
   return { ok: true, message: "OTP verified." };
 }
 
+var CONFIG_DEFAULTS = {
+  schoolName: "Bright Future Academy",
+  organizationHeader: "Academic Performance and Assessment Office",
+  organizationAddress: "P.O. Box 24561, Nairobi, Kenya | Tel: +254 711 000001 | info@brightfuture.ac.ke",
+  reportFooter: "This report was generated from Edu-Track. Contact the school office for verification.",
+  registrationCharge: "500",
+  masterAdminContact: "admin@edutrack.app"
+};
+
 function syncAppConfig_(payload) {
   var configItems = payload.config || {};
+  var pullOnly = payload.pullOnly === true;
   var timestamp = new Date().toISOString();
   var sheetName = "AppConfig";
   var sheet = ensureSheet_(sheetName, SHEETS[sheetName]);
 
-  // Push new config items from client
-  Object.keys(configItems).forEach(function(key) {
-    if (key === "lastSyncedAt" || key === "appScriptUrl") return; // Skip temporary app-state keys
-    
-    var value = configItems[key];
-    var existingRow = -1;
-    var lastRow = sheet.getLastRow();
-    if (lastRow >= 2) {
-      var data = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-      for(var i = 0; i < data.length; i++) {
-        if (data[i][0] === key) {
-          existingRow = i + 2;
-          break;
+  // Push new config items from client (if not pullOnly)
+  if (!pullOnly) {
+    Object.keys(configItems).forEach(function(key) {
+      if (key === "lastSyncedAt" || key === "appScriptUrl") return;
+      
+      var value = configItems[key];
+      var existingRow = -1;
+      var existingValue = "";
+      var lastRow = sheet.getLastRow();
+      
+      if (lastRow >= 2) {
+        var data = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+        for(var i = 0; i < data.length; i++) {
+          if (data[i][0] === key) {
+            existingRow = i + 2;
+            existingValue = data[i][1];
+            break;
+          }
         }
       }
-    }
 
-    var rowValues = [key, (typeof value === 'object' && value !== null) ? JSON.stringify(value) : String(value), "", timestamp];
-    if (existingRow !== -1) {
-      sheet.getRange(existingRow, 1, 1, 4).setValues([rowValues]);
-    } else {
-      sheet.appendRow(rowValues);
-    }
-  });
+      // PREVENT OVERWRITE: If server has data and client sends a known default, skip the push
+      var isDefault = String(CONFIG_DEFAULTS[key] || "") === String(value);
+      if (existingRow !== -1 && existingValue !== "" && isDefault) {
+        return; // Server has real data, client just has demo defaults. Ignore pull request.
+      }
+
+      var rowValues = [key, (typeof value === 'object' && value !== null) ? JSON.stringify(value) : String(value), "", timestamp];
+      if (existingRow !== -1) {
+        sheet.getRange(existingRow, 1, 1, 4).setValues([rowValues]);
+      } else {
+        sheet.appendRow(rowValues);
+      }
+    });
+  }
 
   // Fetch latest config from sheet to return
   var latestConfig = {};

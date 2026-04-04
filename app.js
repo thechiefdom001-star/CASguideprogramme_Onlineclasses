@@ -3810,7 +3810,10 @@ function renderEnhancedIntegrationForm() {
       </label>
       <div class="form-actions">
         <span class="table-note">Leave the URL blank only if you intentionally want demo mode. Production use should keep these values filled.</span>
-        <button class="primary-btn" type="submit">Save app settings</button>
+        <div style="display: flex; gap: 0.8rem; width: 100%;">
+          <button class="primary-btn" type="submit" style="flex: 1;">Save app settings</button>
+          <button class="secondary-btn" type="button" data-action="force-config-pull" title="Fetch latest M-Pesa, Logo and settings from the Sheet without pushing local changes.">Pull Master Config</button>
+        </div>
       </div>
       <div class="users-list">
         <article class="list-card">
@@ -4298,6 +4301,17 @@ async function handleDelegatedClicks(event) {
       document.querySelector('#signinForm input[name="password"]').focus();
       setAuthStatus(`Enter the password for ${user.name} to sign in.`);
     }
+    return;
+  }
+
+  const forceConfigPullButton = event.target.closest('[data-action="force-config-pull"]');
+  if (forceConfigPullButton) {
+    if (!state.config.appScriptUrl) {
+      setNotice("You must add and save an Apps Script URL first.", "warning");
+      renderApp();
+      return;
+    }
+    syncAllData({ pullOnly: true });
     return;
   }
 
@@ -5026,7 +5040,8 @@ async function postToAppsScript(action, payload) {
   }
 }
 
-async function syncAllData() {
+async function syncAllData(options = {}) {
+  const pullOnly = options.pullOnly === true;
   uiState.syncingData = true;
   renderApp();
   try {
@@ -5073,7 +5088,7 @@ async function syncAllData() {
     }
 
     // Then sync the application configuration (Bidirectional)
-    const configRes = await postToAppsScript("syncAppConfig", { config: state.config });
+    const configRes = await postToAppsScript("syncAppConfig", { config: state.config, pullOnly: pullOnly });
     if (configRes.ok && configRes.config) {
        // Merge remote config into local, keeping appScriptUrl if it exists locally
        const remote = configRes.config;
