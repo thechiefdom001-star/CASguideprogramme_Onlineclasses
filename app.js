@@ -301,6 +301,8 @@ const elements = {
   syncNowBtn: document.getElementById("syncNowBtn"),
 };
 
+let startupSyncPromise = null;
+
 function initialize() {
   applyDefaultIntegrationUrl();
   ensureAssignmentBuilder();
@@ -316,7 +318,7 @@ function initialize() {
 
   // Auto-pull latest master config on load to ensure new devices/browsers see the real school info
   if (state.config.appScriptUrl) {
-    syncAllData({ pullOnly: true, silent: true });
+    startStartupConfigSync();
   }
 }
 
@@ -324,6 +326,33 @@ function applyDefaultIntegrationUrl() {
   if (!state.config.appScriptUrl) {
     state.config.appScriptUrl = DEFAULT_APPS_SCRIPT_URL;
     saveState();
+  }
+}
+
+function refreshVisibleUi() {
+  renderDemoAccounts();
+  updateRegistrationPaymentInfo();
+
+  if (session.currentUserId && getUserById(session.currentUserId)) {
+    renderSidebar();
+    renderApp();
+  }
+}
+
+function startStartupConfigSync() {
+  if (!state.config.appScriptUrl || startupSyncPromise) {
+    return startupSyncPromise;
+  }
+
+  startupSyncPromise = syncAllData({ pullOnly: true, silent: true }).finally(() => {
+    startupSyncPromise = null;
+  });
+  return startupSyncPromise;
+}
+
+async function waitForStartupConfigSync() {
+  if (startupSyncPromise) {
+    await startupSyncPromise;
   }
 }
 
@@ -867,6 +896,17 @@ function setNotice(message, tone = "neutral") {
   uiState.noticeTone = tone;
 }
 
+function renderPaymentInfoCard({ title, paybillLabel, paybill, name, account, background, accent }) {
+  return `
+    <div style="background: ${background}; padding: 0.8rem; border-radius: 8px;">
+      <strong style="display: block; color: ${accent}; font-size: 0.8rem; text-transform: uppercase;">${escapeHtml(title)}</strong>
+      <p style="margin: 0.2rem 0 0 0;">${escapeHtml(paybillLabel)}: <strong>${escapeHtml(paybill || "Not set")}</strong></p>
+      <p style="margin: 0.1rem 0 0 0; font-size: 0.85rem;">Name: <strong>${escapeHtml(name || "-")}</strong></p>
+      <p style="margin: 0.1rem 0 0 0; font-size: 0.85rem;">Account: <strong>${escapeHtml(account || "REG")}</strong></p>
+    </div>
+  `;
+}
+
 function updateRegistrationPaymentInfo() {
   const container = document.getElementById("registrationPaymentInfo");
   if (!container) return;
@@ -880,7 +920,7 @@ function updateRegistrationPaymentInfo() {
   const cfg = state.config;
   const charge = cfg.registrationCharge || "500";
   
-  container.innerHTML = `
+  const legacyPaymentMarkup = `
     <h4 style="margin: 0 0 0.5rem 0;">Registration Payment Info</h4>
     <p style="margin: 0 0 1rem 0; font-size: 0.9rem;">To complete registration, KES <strong>${charge}</strong> is required.</p>
     
@@ -896,6 +936,32 @@ function updateRegistrationPaymentInfo() {
         <p style="margin: 0.2rem 0 0 0;">Paybill: <strong>${cfg.airtelPaybill || "Not set"}</strong> | Name: ${cfg.airtelName || "—"}</p>
         <p style="margin: 0.1rem 0 0 0; font-size: 0.85rem;">Account: <strong>${cfg.airtelAccount || "REG"}</strong></p>
       </div>
+    </div>
+    <p style="margin: 1rem 0 0 0; font-size: 0.8rem; opacity: 0.8;">You can enter the Transaction Code below or initiate a prompt after clicking create account.</p>
+  `;
+  void legacyPaymentMarkup;
+  container.innerHTML = `
+    <h4 style="margin: 0 0 0.5rem 0;">Registration Payment Info</h4>
+    <p style="margin: 0 0 1rem 0; font-size: 0.9rem;">To complete registration, KES <strong>${escapeHtml(String(charge))}</strong> is required.</p>
+    <div style="display: grid; gap: 0.8rem;">
+      ${renderPaymentInfoCard({
+        title: "M-Pesa (Safaricom)",
+        paybillLabel: "Paybill Number",
+        paybill: cfg.mpesaPaybill || "Not set",
+        name: cfg.mpesaName || "-",
+        account: cfg.mpesaAccount || "REG",
+        background: "rgba(0, 102, 51, 0.1)",
+        accent: "#006633",
+      })}
+      ${renderPaymentInfoCard({
+        title: "Airtel Money",
+        paybillLabel: "Paybill / Till Number",
+        paybill: cfg.airtelPaybill || "Not set",
+        name: cfg.airtelName || "-",
+        account: cfg.airtelAccount || "REG",
+        background: "rgba(204, 0, 0, 0.1)",
+        accent: "#cc0000",
+      })}
     </div>
     <p style="margin: 1rem 0 0 0; font-size: 0.8rem; opacity: 0.8;">You can enter the Transaction Code below or initiate a prompt after clicking create account.</p>
   `;
@@ -980,6 +1046,7 @@ function showAuth() {
   elements.authPanel.classList.remove("hidden");
   elements.appShell.classList.add("hidden");
   renderDemoAccounts();
+  updateRegistrationPaymentInfo();
   setAuthStatus("");
 }
 
@@ -1308,8 +1375,26 @@ function getAdministratorView(section) {
 function renderSchoolInfoSection() {
   const cfg = state.config;
   const logo = cfg.schoolLogoUrl ? `<img src="${cfg.schoolLogoUrl}" alt="School Logo" style="max-height: 80px; margin-bottom: 1rem; border-radius: 12px; border: 1px solid var(--line);" />` : '';
-  const mpesa = cfg.mpesaPaybill ? `<strong>M-Pesa:</strong> Paybill ${cfg.mpesaPaybill} (A/C: ${cfg.mpesaAccount || 'REG'})` : '<em>M-Pesa not set</em>';
-  const airtel = cfg.airtelPaybill ? `<strong>Airtel:</strong> Till ${cfg.airtelPaybill} (A/C: ${cfg.airtelAccount || 'REG'})` : '<em>Airtel not set</em>';
+  const paymentDetails = `
+    ${renderPaymentInfoCard({
+      title: "M-Pesa",
+      paybillLabel: "Paybill Number",
+      paybill: cfg.mpesaPaybill || "Not set",
+      name: cfg.mpesaName || "-",
+      account: cfg.mpesaAccount || "REG",
+      background: "rgba(0, 102, 51, 0.08)",
+      accent: "#006633",
+    })}
+    ${renderPaymentInfoCard({
+      title: "Airtel Money",
+      paybillLabel: "Paybill / Till Number",
+      paybill: cfg.airtelPaybill || "Not set",
+      name: cfg.airtelName || "-",
+      account: cfg.airtelAccount || "REG",
+      background: "rgba(204, 0, 0, 0.08)",
+      accent: "#990000",
+    })}
+  `;
 
   return `
     <div class="school-info-card" style="background: var(--surface); padding: 1.5rem; border-radius: 20px; border: 1px solid var(--line); margin-bottom: 2rem;">
@@ -1322,13 +1407,14 @@ function renderSchoolInfoSection() {
             <span class="badge ${cfg.appScriptUrl ? 'mint' : 'sunrise'}" style="font-size: 0.7rem; padding: 0.2rem 0.6rem;">
               ${cfg.appScriptUrl ? 'Database Connected' : 'Local Mode'}
             </span>
-          </div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
-             <div class="mini-card" style="padding: 1rem; background: var(--bg-accent); border-radius: 14px;">
-               <span class="badge mint" style="margin-bottom:0.5rem; display:inline-block;">Payment Details</span>
-               <p style="font-size: 0.85rem; margin: 0;">${mpesa}</p>
-               <p style="font-size: 0.85rem; margin: 0.35rem 0 0;">${airtel}</p>
-             </div>
+           </div>
+           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+              <div class="mini-card" style="padding: 1rem; background: var(--bg-accent); border-radius: 14px;">
+                <span class="badge mint" style="margin-bottom:0.5rem; display:inline-block;">Payment Details</span>
+                <div style="display: grid; gap: 0.75rem;">
+                  ${paymentDetails}
+                </div>
+              </div>
              <div class="mini-card" style="padding: 1rem; background: var(--card-orchid); border-radius: 14px;">
                <span class="badge orchid" style="margin-bottom:0.5rem; display:inline-block;">School Contact</span>
                <p style="font-size: 0.85rem; margin: 0; white-space: pre-line;">${escapeHtml(cfg.organizationAddress)}</p>
@@ -3865,6 +3951,10 @@ function renderEmptyState(message) {
 
 async function handleSendOtp() {
   const form = document.getElementById("registerForm");
+  if (startupSyncPromise) {
+    setAuthStatus("Loading the latest school settings...", "neutral");
+    await waitForStartupConfigSync();
+  }
   const formData = new FormData(form);
   const sendOtpButton = document.getElementById("sendOtpBtn");
   const otpDetails = getOtpDeliveryDetails(formData);
@@ -3903,9 +3993,10 @@ async function handleSendOtp() {
       name,
       requestedRole: otpDetails.role,
     });
+    const generatedOtp = response.demo ? normalizeOtpCode(response.otp || DEMO_OTP) : "";
     uiState.pendingOtp = {
       target,
-      otp: response.demo ? normalizeOtpCode(response.otp || DEMO_OTP) : "",
+      otp: generatedOtp,
       otpId: response.otpId || "",
       channel: otpChannel,
       expiresAt: Date.now() + 10 * 60 * 1000,
@@ -3914,7 +4005,7 @@ async function handleSendOtp() {
     };
     setAuthStatus(
       response.demo
-        ? `Demo OTP sent. Use ${DEMO_OTP} to complete registration.`
+        ? `OTP generated. Use ${generatedOtp || DEMO_OTP} to complete registration.`
         : otpDetails.viaMasterAdmin
           ? `Administrator approval OTP was sent to the master admin contact ${target}.`
           : `OTP sent successfully to ${target}.`,
@@ -3923,7 +4014,7 @@ async function handleSendOtp() {
     // USSD-style overlay for phone channel — no disruptive alert
     if (otpChannel === 'phone' && response.demo) {
       document.getElementById("otpPhoneNumberDisplay").textContent = target;
-      document.getElementById("otpCodeDisplay").textContent = DEMO_OTP;
+      document.getElementById("otpCodeDisplay").textContent = generatedOtp || DEMO_OTP;
       document.getElementById("phoneOtpOverlay").classList.remove("hidden");
     }
   } catch (error) {
@@ -5121,9 +5212,6 @@ async function syncAllData(options = {}) {
         "success",
       );
       addActivity("A full system master sync was completed. Local data merged with server.", "success");
-    } else {
-       // Refresh UI silently if items were updated
-       renderApp();
     }
   } catch (error) {
     if (!silent) {
@@ -5132,9 +5220,8 @@ async function syncAllData(options = {}) {
   } finally {
     if (!silent) {
       uiState.syncingData = false;
-      renderSidebar();
-      renderApp();
     }
+    refreshVisibleUi();
   }
 }
 

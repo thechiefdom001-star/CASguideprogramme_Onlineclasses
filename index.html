@@ -148,7 +148,7 @@
             <button type="submit" class="primary-btn">Create account</button>
             <p class="helper-text">
               When Apps Script is not connected, the app uses demo OTP
-              <strong>123456</strong>. Administrator registration sends approval OTP to the master admin contact set in app settings.
+              <strong>123456</strong>. When the sheet backend is connected but SMS is not configured, the generated phone OTP is shown on screen for that request. Administrator registration sends approval OTP to the master admin contact set in app settings.
             </p>
           </form>
 
@@ -307,7 +307,7 @@
         </div>
         <div style="background: rgba(27, 143, 90, 0.15); border: 1px solid rgba(27, 143, 90, 0.3); border-radius: 14px; padding: 1.5rem; margin-bottom: 1.5rem;">
           <p style="margin: 0 0 0.5rem; font-size: 0.85rem; opacity: 0.8;">Edu-Track OTP Code:</p>
-          <p style="margin: 0; font-size: 2.5rem; font-weight: 700; letter-spacing: 0.2em; color: #4ade80;" id="otpCodeDisplay">123456</p>
+          <p style="margin: 0; font-size: 2.5rem; font-weight: 700; letter-spacing: 0.2em; color: #4ade80;" id="otpCodeDisplay">------</p>
           <p style="margin: 0.75rem 0 0; font-size: 0.75rem; opacity: 0.6;">Valid for 10 minutes. Do not share.</p>
         </div>
         <button type="button" class="primary-btn" onclick="document.getElementById('phoneOtpOverlay').classList.add('hidden')" style="width: 100%;">Got it — Enter OTP</button>
