@@ -313,6 +313,11 @@ function initialize() {
   } else {
     showAuth();
   }
+
+  // Auto-pull latest master config on load to ensure new devices/browsers see the real school info
+  if (state.config.appScriptUrl) {
+    syncAllData({ pullOnly: true, silent: true });
+  }
 }
 
 function applyDefaultIntegrationUrl() {
@@ -5042,8 +5047,12 @@ async function postToAppsScript(action, payload) {
 
 async function syncAllData(options = {}) {
   const pullOnly = options.pullOnly === true;
-  uiState.syncingData = true;
-  renderApp();
+  const silent = options.silent === true;
+  
+  if (!silent) {
+    uiState.syncingData = true;
+    renderApp();
+  }
   try {
     const snapshot = {
       users: state.users.map(sanitizeUserForRemote),
@@ -5055,7 +5064,9 @@ async function syncAllData(options = {}) {
     };
 
     // First sync the data snapshot
-    const response = await postToAppsScript("syncSnapshot", snapshot);
+    const response = pullOnly 
+      ? await postToAppsScript("syncSnapshot", { pullOnly: true }) // Request a pull-only snapshot
+      : await postToAppsScript("syncSnapshot", snapshot);
     
     if (!response.demo && response.ok) {
       // Adopt master data from server to replace any local test/seed data
@@ -5101,19 +5112,29 @@ async function syncAllData(options = {}) {
 
     state.config.lastSyncedAt = new Date().toISOString();
     saveState();
-    setNotice(
-      response.demo
-        ? "Demo mode is active. Data remains in local browser storage until you add an Apps Script URL."
-        : "Master data and configurations pulled successfully.",
-      "success",
-    );
-    addActivity("A full system master sync was completed. Local data merged with server.", "success");
+    
+    if (!silent) {
+      setNotice(
+        response.demo
+          ? "Demo mode is active. Data remains in local browser storage until you add an Apps Script URL."
+          : "Master data and configurations pulled successfully.",
+        "success",
+      );
+      addActivity("A full system master sync was completed. Local data merged with server.", "success");
+    } else {
+       // Refresh UI silently if items were updated
+       renderApp();
+    }
   } catch (error) {
-    setNotice("Sync failed. Check the Apps Script deployment URL and permissions.", "warning");
+    if (!silent) {
+      setNotice("Sync failed. Check the Apps Script deployment URL and permissions.", "warning");
+    }
   } finally {
-    uiState.syncingData = false;
-    renderSidebar();
-    renderApp();
+    if (!silent) {
+      uiState.syncingData = false;
+      renderSidebar();
+      renderApp();
+    }
   }
 }
 
